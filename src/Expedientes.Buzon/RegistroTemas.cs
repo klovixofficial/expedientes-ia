@@ -253,7 +253,7 @@ internal sealed class RegistroTema : IDisposable
                 _indicePorId.Add(sobre.Id, offset);
             }
 
-            _logger.LogDebug("Tema {Tema}: evento {EventoId} ({Tipo}) añadido en el offset {Offset}", _tema, sobre.Id, sobre.Tipo, offset);
+            _logger.LogInformation("Tema {Tema}: evento {EventoId} ({Tipo}) añadido en el offset {Offset}", _tema, sobre.Id, sobre.Tipo, offset);
             return new RespuestaPublicacion(offset, Duplicado: false);
         }
         finally
