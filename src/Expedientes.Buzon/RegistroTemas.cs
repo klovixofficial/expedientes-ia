@@ -1,3 +1,4 @@
+using System.Buffers;
 using System.Collections.Concurrent;
 using System.Text.Json;
 using System.Text.RegularExpressions;
@@ -68,8 +69,19 @@ public sealed partial class RegistroTemas : IDisposable
         }
 
         // Lazy garantiza que dos peticiones simultáneas no abran el mismo fichero dos veces.
-        return _temas.GetOrAdd(tema, t => new Lazy<RegistroTema>(
-            () => RegistroTema.Abrir(t, Path.Combine(_carpeta, t + ".jsonl"), _logger))).Value;
+        var perezoso = _temas.GetOrAdd(tema, t => new Lazy<RegistroTema>(
+            () => RegistroTema.Abrir(t, Path.Combine(_carpeta, t + ".jsonl"), _logger)));
+        try
+        {
+            return perezoso.Value;
+        }
+        catch
+        {
+            // Lazy guarda la excepción para siempre: se quita del diccionario para que la próxima
+            // petición lo vuelva a intentar (un fichero bloqueado un instante no deja el tema muerto).
+            _temas.TryRemove(new KeyValuePair<string, Lazy<RegistroTema>>(tema, perezoso));
+            throw;
+        }
     }
 
     [GeneratedRegex("^[a-z0-9][a-z0-9._-]{0,99}$")]
@@ -100,6 +112,15 @@ internal sealed class RegistroTema : IDisposable
         _logger = logger;
     }
 
+    /// <summary>
+    /// Abre el tema y reconstruye el índice leyendo el fichero por bloques (sin cargarlo entero).
+    /// </summary>
+    /// <remarks>
+    /// Un evento solo cuenta si su línea acabó entera (con salto) en disco. Si el proceso murió a
+    /// mitad de una escritura, quien publicó nunca recibió confirmación, así que descartar esa
+    /// última línea es seguro; se trunca para que el siguiente evento no se pegue a la basura.
+    /// Una línea rota seguida de otras no es un corte: es corrupción, y el tema no se abre.
+    /// </remarks>
     public static RegistroTema Abrir(string tema, string ruta, ILogger logger)
     {
         var eventos = new List<SobreEvento>();
@@ -108,55 +129,67 @@ internal sealed class RegistroTema : IDisposable
 
         if (File.Exists(ruta))
         {
-            var contenido = File.ReadAllBytes(ruta);
-            var posicion = 0;
-            while (posicion < contenido.Length)
+            using var lectura = new FileStream(ruta, FileMode.Open, FileAccess.Read, FileShare.Read, 64 * 1024);
+            var bufer = new byte[64 * 1024];
+            var linea = new ArrayBufferWriter<byte>();
+            long posicion = 0;
+            long inicioLinea = 0;
+            long? lineaRotaEn = null;
+            int leidos;
+            while ((leidos = lectura.Read(bufer)) > 0)
             {
-                var finLinea = Array.IndexOf(contenido, (byte)'\n', posicion);
-                var esUltima = finLinea < 0 || finLinea == contenido.Length - 1;
-                var linea = finLinea < 0
-                    ? contenido.AsSpan(posicion)
-                    : contenido.AsSpan(posicion, finLinea - posicion);
-
-                EventoConOffset? entrada = null;
-                if (finLinea >= 0)
+                var resto = bufer.AsSpan(0, leidos);
+                while (!resto.IsEmpty)
                 {
-                    try
+                    var salto = resto.IndexOf((byte)'\n');
+                    if (salto < 0)
                     {
-                        entrada = JsonSerializer.Deserialize<EventoConOffset>(linea, OpcionesJson.Predeterminadas);
-                    }
-                    catch (JsonException)
-                    {
-                        // Se decide abajo: si es la última, línea cortada; si no, corrupción.
-                    }
-                }
-
-                if (entrada is null)
-                {
-                    if (!esUltima)
-                    {
-                        // Una línea rota en medio no es un corte de escritura: es corrupción.
-                        // Mejor no arrancar que servir un log con huecos.
-                        throw new InvalidDataException($"Línea corrupta en «{ruta}», byte {posicion}.");
+                        linea.Write(resto);
+                        posicion += resto.Length;
+                        break;
                     }
 
-                    // Un evento solo cuenta si su línea acabó entera (con salto) en disco: si el
-                    // proceso murió a mitad, quien lo publicó nunca recibió confirmación, así que
-                    // descartarlo es seguro. Se trunca para que el siguiente evento no se pegue a la basura.
-                    logger.LogWarning(
-                        "Tema {Tema}: se descarta una última línea cortada de {Bytes} bytes (escritura interrumpida)",
-                        tema, contenido.Length - posicion);
-                    break;
-                }
+                    linea.Write(resto[..salto]);
+                    posicion += salto + 1;
+                    resto = resto[(salto + 1)..];
 
-                if (entrada.Offset != eventos.Count || !indice.TryAdd(entrada.Evento.Id, entrada.Offset))
-                {
-                    throw new InvalidDataException($"Offset o Id inesperado en «{ruta}», byte {posicion}.");
-                }
+                    if (lineaRotaEn is { } rota)
+                    {
+                        throw new InvalidDataException($"Línea corrupta en «{ruta}», byte {rota}.");
+                    }
 
-                eventos.Add(entrada.Evento);
-                posicion = finLinea + 1;
-                bytesValidos = posicion;
+                    var entrada = Interpretar(linea.WrittenSpan);
+                    if (entrada is null)
+                    {
+                        // Solo se tolera si resulta ser la última línea del fichero.
+                        lineaRotaEn = inicioLinea;
+                    }
+                    else
+                    {
+                        if (entrada.Offset != eventos.Count || !indice.TryAdd(entrada.Evento.Id, entrada.Offset))
+                        {
+                            throw new InvalidDataException($"Offset o Id inesperado en «{ruta}», byte {inicioLinea}.");
+                        }
+
+                        eventos.Add(entrada.Evento);
+                        bytesValidos = posicion;
+                    }
+
+                    linea.ResetWrittenCount();
+                    inicioLinea = posicion;
+                }
+            }
+
+            if (lineaRotaEn is { } rotaFinal && linea.WrittenCount > 0)
+            {
+                throw new InvalidDataException($"Línea corrupta en «{ruta}», byte {rotaFinal}.");
+            }
+
+            if (posicion > bytesValidos)
+            {
+                logger.LogWarning(
+                    "Tema {Tema}: se descarta una última línea cortada de {Bytes} bytes (escritura interrumpida)",
+                    tema, posicion - bytesValidos);
             }
         }
 
@@ -165,6 +198,18 @@ internal sealed class RegistroTema : IDisposable
         fichero.Seek(0, SeekOrigin.End);
         logger.LogInformation("Tema {Tema} abierto con {Eventos} eventos", tema, eventos.Count);
         return new RegistroTema(tema, fichero, eventos, indice, logger);
+    }
+
+    private static EventoConOffset? Interpretar(ReadOnlySpan<byte> linea)
+    {
+        try
+        {
+            return JsonSerializer.Deserialize<EventoConOffset>(linea, OpcionesJson.Predeterminadas);
+        }
+        catch (JsonException)
+        {
+            return null;
+        }
     }
 
     public async Task<RespuestaPublicacion> AnadirAsync(SobreEvento sobre, CancellationToken ct)

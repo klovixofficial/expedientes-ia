@@ -125,6 +125,34 @@ public sealed class PruebasBuzon : IDisposable
     }
 
     [Fact]
+    public async Task Un_tema_que_no_se_pudo_abrir_se_reintenta_en_la_siguiente_peticion()
+    {
+        var carpeta = _carpeta.Sub("reintento");
+        using var temas = new RegistroTemas(carpeta, new RegistroDePrueba<RegistroTemas>());
+        var ruta = Path.Combine(carpeta, "tema.reintento.jsonl");
+        await File.WriteAllTextAsync(ruta, "basura\nmas basura\n");
+
+        await Assert.ThrowsAsync<InvalidDataException>(() => temas.AnadirAsync("tema.reintento", NuevoSobre("a"), CancellationToken.None));
+        File.Delete(ruta);
+        var resultado = await temas.AnadirAsync("tema.reintento", NuevoSobre("b"), CancellationToken.None);
+
+        Assert.Equal(new RespuestaPublicacion(0, false), resultado);
+    }
+
+    [Fact]
+    public void Una_ultima_linea_terminada_pero_ilegible_tambien_se_descarta()
+    {
+        var carpeta = _carpeta.Sub("ilegible");
+        Directory.CreateDirectory(carpeta);
+        var linea = System.Text.Json.JsonSerializer.Serialize(new EventoConOffset(0, NuevoSobre("x")), OpcionesJson.Predeterminadas);
+        File.WriteAllText(Path.Combine(carpeta, "tema.ilegible.jsonl"), linea + "\n{\"offset\":1,\"ev\n");
+
+        using var temas = new RegistroTemas(carpeta, new RegistroDePrueba<RegistroTemas>());
+
+        Assert.Single(temas.Leer("tema.ilegible", 0, 10).Eventos);
+    }
+
+    [Fact]
     public async Task Cincuenta_publicaciones_concurrentes_no_repiten_offsets()
     {
         await using var buzon = await ArrancarAsync();
