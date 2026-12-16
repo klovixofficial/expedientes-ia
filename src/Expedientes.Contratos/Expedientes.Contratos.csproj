@@ -1,0 +1,6 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- Contratos compartidos: eventos, sobre común y nombres de temas. Sin dependencias. -->
+  <PropertyGroup>
+    <RootNamespace>Expedientes.Contratos</RootNamespace>
+  </PropertyGroup>
+</Project>
