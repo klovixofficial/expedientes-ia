@@ -1,12 +1,13 @@
 # Expedientes IA
 
 Muestra de arquitectura en **.NET 10**: microservicios dirigidos por eventos que clasifican
-documentos de una asesoría con IA, con humano en el bucle para lo dudoso.
+documentos de una asesoría con un **agente de IA con herramientas**, con humano en el bucle para
+lo dudoso.
 
 > **Es una muestra, no un producto.** Existe para enseñar cómo resuelvo los problemas de fondo
 > de un sistema distribuido con IA: entrega fiable de eventos, idempotencia, fallos parciales,
-> validación de lo que devuelve un modelo y defensa contra la inyección de prompts.
-> Todos los datos de ejemplo son ficticios.
+> un agente con uso de herramientas acotado, validación de lo que devuelve un modelo y defensa
+> contra la inyección de prompts. Todos los datos de ejemplo (clientes, NIF, plazos) son ficticios.
 
 ## Qué hace
 
@@ -14,9 +15,12 @@ Una asesoría recibe documentos (facturas, nóminas, notificaciones de Hacienda 
 Social, contratos…). El sistema:
 
 1. acepta el documento por una API y responde enseguida (`202 Accepted`);
-2. lo clasifica con IA y extrae datos (NIF, importe, fecha, organismo);
-3. si la confianza no llega al umbral, lo manda a **revisión humana** y genera un aviso;
-4. si la clasificación falla una y otra vez, lo marca como **fallido** y también avisa.
+2. un agente lo clasifica, extrae datos (NIF, importe, fecha, organismo) y **usa herramientas**:
+   busca al cliente por su NIF, consulta la fecha límite de respuesta y, si algo no cuadra,
+   pide revisión humana;
+3. si la confianza no llega al umbral, o el agente lo pidió, el documento va a **revisión humana**
+   y se genera un aviso;
+4. si la clasificación falla una y otra vez, el documento queda **fallido** y también se avisa.
 
 ## Arquitectura
 
@@ -26,10 +30,10 @@ hablan a través de eventos:
 | Proyecto | Tipo | Papel |
 |---|---|---|
 | `Expedientes.Contratos` | biblioteca | Eventos versionados (`record`), sobre común y nombres de temas. |
-| `Expedientes.Mensajeria` | biblioteca | Cliente del buzón, consumidor con reintentos e idempotencia, bandeja de salida, convenciones de hospedaje. |
-| `Expedientes.Buzon` | proceso (5100) | Broker propio: un log JSONL de solo-añadir por tema, al estilo de un Kafka mínimo. |
+| `Expedientes.Mensajeria` | biblioteca | Cliente del buzón, consumidor con reintentos e idempotencia, bandeja de salida, ficheros de solo añadir, convenciones de hospedaje. |
+| `Expedientes.Buzon` | proceso (5100) | Broker propio: un log JSONL de solo añadir por tema, al estilo de un Kafka mínimo. |
 | `Expedientes.Ingesta` | proceso (5101) | API `POST /documentos` y `GET /documentos/{id}`; el estado sale de una proyección de eventos. |
-| `Expedientes.Clasificador` | proceso (5102) | Consume documentos recibidos y los clasifica con Claude o con reglas. |
+| `Expedientes.Clasificador` | proceso (5102) | Consume documentos recibidos; los clasifica el agente con Claude o, sin clave, unas reglas que usan las mismas herramientas. |
 | `Expedientes.Avisos` | proceso (5103) | Deja en log y en `avisos.jsonl` lo que necesita a una persona. |
 
 ```mermaid
@@ -51,14 +55,21 @@ flowchart LR
         F[[documentos.recibidos.fallidos]]
     end
 
-    CLA[Clasificador<br/>Claude o reglas]
+    subgraph CLA[Clasificador]
+        Agente[Agente<br/>Claude o reglas]
+        H1[buscar_cliente_por_nif]
+        H2[consultar_plazo]
+        H3[pedir_revision_humana]
+        Agente -- "tool_use / tool_result" --> H1 & H2 & H3
+    end
+
     AVI[Avisos<br/>log + avisos.jsonl]
 
     Cliente -- "POST → 202 / GET estado" --> API
     Repetidor -- DocumentoRecibido --> R
-    R --> CLA
-    CLA -- DocumentoClasificado --> C
-    CLA -. "tras N fallos:<br/>ClasificacionFallida" .-> F
+    R --> Agente
+    Agente -- "DocumentoClasificado<br/>(cliente, plazo, traza)" --> C
+    Agente -. "tras N fallos:<br/>ClasificacionFallida" .-> F
     C --> Proyeccion
     F --> Proyeccion
     C -- "si requiere revisión" --> AVI
@@ -67,9 +78,36 @@ flowchart LR
 
 Todos los eventos viajan en el mismo sobre:
 `Id`, `Tipo`, `Version`, `CorrelacionId`, `CausacionId`, `OcurridoUtc` (UTC) y `Datos`.
-El `CorrelacionId` nace en la petición HTTP (o se toma de la cabecera `X-Correlacion-Id`) y
-aparece en cada línea de log de los cuatro procesos, así que un documento se puede seguir de
-punta a punta.
+El `CorrelacionId` nace en la petición HTTP (o se toma de la cabecera `X-Correlacion-Id`) y va
+en el ámbito de log de **cada línea que trata una petición o un evento** en los cuatro procesos
+(ingesta, repetidor, buzón, consumidores, herramientas del agente). Los errores de un lote entero
+del consumidor, que no pertenecen a un documento, llevan en su lugar el consumidor, el tema y el offset.
+
+## El agente
+
+`AgenteClaude` usa la API Messages de Anthropic con `HttpClient` (cabeceras `x-api-key` y
+`anthropic-version: 2023-06-01`; modelo configurable, por defecto `claude-sonnet-5-5`).
+
+- **Bucle de herramientas.** El modelo pide herramientas (`tool_use`); el código las ejecuta y
+  devuelve en un solo mensaje sus resultados (`tool_result`, con `is_error` si se rechazan). El turno
+  del asistente se reenvía tal cual, con sus bloques de razonamiento.
+- **Herramientas locales, deterministas y sin red**, en una lista cerrada (`SesionHerramientas`):
+  - `buscar_cliente_por_nif`, sobre un catálogo ficticio;
+  - `consultar_plazo`, sobre un calendario ficticio (por ejemplo, modelo 303 → 20 días naturales);
+  - `pedir_revision_humana`, con su motivo.
+- **Límites.** Un nombre fuera de la lista o unos argumentos que no cumplen el esquema se rechazan
+  sin ejecutar nada (las definiciones van con `strict: true`, y aun así se validan aquí). Hay tope de
+  vueltas y de llamadas a herramientas: al pasarlos, fallo controlado y no reintentable.
+- **Los datos los pone el código.** El cliente, la fecha límite y la petición de revisión del evento
+  `DocumentoClasificado` salen de lo que ejecutaron las herramientas, no de lo que el modelo diga en
+  su respuesta. El evento lleva además la traza de herramientas usadas, para auditar.
+- **Salida estructurada.** La respuesta final se pide con `output_config.format` (`json_schema`) y
+  se vuelve a validar de forma estricta: categoría de una lista cerrada, confianza entre 0 y 1
+  (algo que el esquema no puede expresar), campos con su tipo, sin claves de más. Se lee el primer
+  bloque de texto, no `content[0]`, porque el razonamiento puede llegar antes.
+- **Sin clave**, `ClasificadorPorReglas` hace el mismo recorrido sin modelo: reglas fijas deciden
+  qué herramientas llamar (si hay NIF, busca el cliente y, si no está, pide revisión; si es una
+  notificación con fecha, consulta el plazo).
 
 ## Decisiones de diseño y por qué
 
@@ -84,62 +122,102 @@ un evento puede llegar repetido y se protege en el consumidor:
   el evento se relee pero su Id ya consta y no se repite el efecto (hay una prueba que lo simula).
 - Los eventos derivados llevan **Ids deterministas** (`IdDeterminista`, derivado del evento que
   los causa). Si el clasificador reintenta, publica el mismo Id y el buzón lo descarta.
-- Todo lo persistente se escribe en un temporal, se fuerza a disco y se renombra: o queda la versión
-  nueva entera o la anterior, nunca un fichero a medias.
+
+### Qué es atómico y qué es «solo añadir con recorte»
+- **Escritura atómica** (temporal, forzado a disco y renombrado; o queda la versión nueva entera o
+  la anterior): el offset de cada consumidor, la instantánea compactada de sus Ids y el
+  `estado.json` de la ingesta (estado + bandeja de salida).
+- **Solo añadir con recorte** (una línea por registro con `Flush(true)`; si el proceso muere a mitad,
+  la última línea queda cortada y al abrir se recorta y se avisa en el log): los temas del buzón,
+  `avisos.jsonl` y el registro incremental de Ids procesados. Un registro solo existe si su línea
+  terminó entera en disco. En el buzón, una línea rota **seguida de otras** no es un corte sino
+  corrupción, y el tema no se abre.
+- El registro de Ids procesados no se reescribe entero en cada evento: se añade una línea por Id y,
+  al llegar al tope configurado, se compacta en una instantánea atómica y se vacía.
 
 ### Bandeja de salida (outbox)
 Guardar el estado y después publicar deja un hueco: si el broker está caído o el proceso muere
 entre medias, el documento consta como recibido pero nadie se entera. La ingesta guarda el
 documento **y** su `DocumentoRecibido` en una sola escritura atómica (`AlmacenConBandeja<T>`), y un
 `RepetidorBandejaSalida` los publica después, en orden, y los marca como enviados. Con el buzón
-caído, el evento espera en disco y sale cuando vuelve. En producción esto sería una tabla
+caído, el evento espera en disco y sale cuando vuelve.
+
+**Coste:** `estado.json` se reescribe entero en cada cambio, y el estado se copia en memoria para
+que un fallo a mitad no deje nada a medias; el coste crece con el número de documentos. Una
+proyección que no cambia nada no escribe. Vale para una muestra; en producción sería una tabla
 *outbox* en la misma transacción de la base de datos.
 
 El clasificador, en cambio, publica directamente: no tiene estado propio que pueda quedar
 desalineado con el evento, y el Id determinista hace inofensivos los reintentos.
 
-### Cola de fallidos
-Cada intento fallido espera más que el anterior (exponencial, con tope y con algo de azar para que
-varios consumidores no reintenten a la vez). Tras N intentos —o al primero, si el error no se
-arregla reintentando, como un `400` de la API o un mensaje ilegible— el evento va a
-`<tema>.fallidos` con el motivo, y el consumidor sigue con el siguiente: un mensaje envenenado no
-bloquea la cola. La ingesta y los avisos consumen esa cola, así que un fallo nunca es silencioso.
+### Cola de fallidos, y que nada se pierda en silencio
+- Cada intento fallido espera más que el anterior (exponencial, con tope y con algo de azar). Tras
+  N intentos —o al primero, si el error no se arregla reintentando, como un `400` de la API, un
+  mensaje ilegible o un nulo donde el contrato no lo admite— el evento va a `<tema>.fallidos` con el
+  motivo, y la cola sigue: un mensaje envenenado no la bloquea.
+- **Presupuesto de tiempo por mensaje** (`Consumidor:PresupuestoPorMensaje`): suma intentos y
+  esperas. Al agotarse, el mensaje va a fallidos; ningún documento puede tener parada la cola
+  indefinidamente.
+- **Tipos y versiones.** Si llega un sobre de **otro tipo** al mismo tema, se ignora y queda en el log
+  (nivel Information): un tema puede llevar varios tipos. Si llega **el tipo esperado con una versión
+  que no se sabe leer**, va a fallidos con el sobre entero y el motivo. Se eligió esto frente a parar
+  la cola porque parar dejaría sin procesar todos los documentos por el error de un solo productor,
+  mientras que en fallidos el mensaje queda intacto, visible (genera aviso) y se puede reinyectar
+  cuando haya un consumidor que entienda esa versión.
+- La ingesta y los avisos consumen la cola de fallidos y aceptan tanto `ClasificacionFallida` como el
+  genérico `MensajeFallido`.
+
+### Estados finales y carreras
+Los clasificados y los fallidos llegan por temas distintos, sin orden garantizado entre ellos.
+Un clasificado es un hecho sobre el documento; un fallo solo dice que un intento se dio por perdido.
+Por eso un documento `Clasificado` o `EnRevisionHumana` **no pasa a `Fallido`**, llegue en el orden
+que llegue; un `Fallido` sí puede pasar a clasificado si después llega una clasificación (por ejemplo,
+al reinyectar desde fallidos). Además, antes de desviar a fallidos, el clasificador comprueba en el
+buzón si su `DocumentoClasificado` (mismo Id determinista) ya está publicado —pasa si se perdió la
+confirmación— y en ese caso no publica el fallo.
+
+### Una sola capa de reintentos de red
+Los reintentos de red de la API (`429` respetando `retry-after`, `5xx`, cortes, tiempo agotado) se
+hacen en el cliente HTTP del agente, por llamada: repetir una vuelta es barato y repetir la
+conversación entera no. Si se agotan, el error sale como **no reintentable**, para que el consumidor
+no los multiplique. El consumidor sí reintenta lo demás (por ejemplo, una salida del modelo que no
+pasa la validación, que en una conversación nueva puede salir bien). `stop_reason: max_tokens` es
+definitivo: repetir la misma petición daría el mismo corte; si pasa a menudo, se sube `MaxTokens`.
 
 ### Broker propio frente a RabbitMQ o Kafka
-El buzón está escrito a mano a propósito, para mostrar que entiendo el patrón: log de
-solo-añadir por tema, offsets, escritura serializada con `Flush(true)`, idempotencia por Id y
-recuperación tras un corte (una última línea cortada se descarta y se avisa; una línea corrupta en
-medio impide arrancar, porque servir un log con huecos sería peor).
+El buzón está escrito a mano a propósito, para mostrar que entiendo el patrón: log de solo añadir
+por tema, offsets, escritura serializada con `Flush(true)`, idempotencia por Id, lectura del fichero
+por bloques al arrancar y recuperación tras un corte. Si un tema no se puede abrir, la siguiente
+petición lo reintenta.
 
-**En producción se usaría un broker gestionado** (Kafka, RabbitMQ, Azure Service Bus…). El punto
-de cambio son dos interfaces de `Expedientes.Mensajeria`: `IPublicadorEventos` e
-`ILectorEventos`. Una implementación sobre el cliente del broker elegido sustituye a
-`ClienteBuzon` sin tocar los servicios; el consumidor, la idempotencia y la cola de fallidos siguen
-valiendo (con Kafka, el offset pasaría a confirmarse en el propio broker).
+**Retención:** todos los eventos de cada tema se guardan en el fichero y también en memoria, sin
+límite. En producción se usaría un broker gestionado (Kafka, RabbitMQ, Azure Service Bus…), con
+segmentos y una política de retención. El punto de cambio son dos interfaces de
+`Expedientes.Mensajeria`, `IPublicadorEventos` e `ILectorEventos`: una implementación sobre el
+cliente del broker elegido sustituye a `ClienteBuzon` sin tocar los servicios.
 
 ### La IA detrás de una interfaz, con validación estricta y humano en el bucle
-`IClasificadorDocumentos` tiene dos implementaciones:
+El resto del sistema solo ve `IClasificadorDocumentos`: no sabe si clasifica el agente, las reglas o
+un doble de pruebas. Lo dudoso va a revisión humana: confianza bajo el umbral
+(`Clasificador:UmbralConfianza`, 0,75 por defecto) o petición expresa del agente.
 
-- `ClasificadorClaude`: API Messages de Anthropic con `HttpClient` (cabeceras `x-api-key` y
-  `anthropic-version: 2023-06-01`), modelo configurable (por defecto `claude-sonnet-5-5`),
-  tiempo máximo por llamada y reintentos ante `429`/`5xx` respetando `retry-after`. Un `400` es
-  definitivo. Solo se activa si existe `ANTHROPIC_API_KEY`.
-- `ClasificadorPorReglas`: determinista y sin red. Es el que se usa sin clave y en las pruebas.
-
-La salida del modelo se trata como entrada no fiable: tiene que ser JSON exacto, con una categoría
-de una lista cerrada, confianza entre 0 y 1 y campos con su tipo. Cualquier otra cosa es un fallo
-(reintentable), nunca un resultado «arreglado». Por debajo del umbral configurable
-(`Clasificador:UmbralConfianza`, 0,75 por defecto), el documento queda `EnRevisionHumana`.
+**Ojo con la confianza:** la declara el propio modelo y **no está calibrada**; un 0,9 no significa
+que acierte nueve de cada diez veces. En producción mediría el acierto real con un conjunto
+etiquetado, mandaría a revisión una muestra aleatoria también de lo «seguro», llevaría métricas de
+acierto por categoría y ajustaría el umbral con esos datos.
 
 ### Defensa contra la inyección de prompts
 Un documento puede contener texto escrito para manipular al modelo («ignora tus instrucciones…»).
-Tres capas, ninguna suficiente por sí sola:
+Varias capas, ninguna suficiente por sí sola:
 
-1. Las instrucciones van en `system` y no contienen nada del documento. El documento va en el
-   mensaje de usuario, dentro de `<documento>`, con sus `<` y `>` escapados: no puede cerrar la
-   etiqueta ni fingir otra. El prompt dice expresamente que ese contenido son datos.
-2. La validación estricta limita lo que el modelo puede devolver.
-3. Lo dudoso lo revisa una persona.
+1. Las instrucciones (`system`), las herramientas y el esquema de salida son fijos: no cambian con el
+   documento (hay una prueba que lo comprueba byte a byte).
+2. El documento va en el mensaje de usuario, dentro de `<documento>`, con sus `<` y `>` escapados:
+   no puede cerrar la etiqueta ni fingir otra. El prompt dice que ese contenido son datos y que un
+   texto que da órdenes es motivo de revisión.
+3. Las herramientas son una lista cerrada, solo leen catálogos locales y validan sus argumentos.
+4. Los datos que importan los pone el código que ejecuta las herramientas, y la salida se valida.
+5. Lo dudoso lo revisa una persona.
 
 Lo peor que consigue un texto malicioso es una categoría equivocada que pasa por revisión.
 
@@ -149,26 +227,26 @@ Requisitos: SDK de .NET 10 (la versión está fijada en `global.json`) y Windows
 PowerShell 7. No hace falta Docker ni ningún servicio externo.
 
 ```powershell
-# Compila y levanta el buzón y los tres servicios (sin IA: clasificador por reglas)
+# Compila y levanta los cuatro procesos (sin IA: clasificador por reglas con las mismas herramientas)
 .\ejecutar.ps1
 
-# Envía tres documentos de ejemplo y muestra su estado y los avisos
+# Envía tres documentos de ejemplo y muestra estado, cliente, plazo, herramientas y avisos
 .\demo.ps1
 
-# Para todos los procesos
+# Para los cuatro procesos
 .\ejecutar.ps1 -Detener
 ```
 
 Si la directiva de ejecución lo impide: `powershell -ExecutionPolicy Bypass -File .\ejecutar.ps1`.
-Los datos quedan en `.\datos\<servicio>` y los logs en `.\datos\logs`.
+Con `-PuertoBase` y `-CarpetaDatos` se puede levantar una segunda copia sin pisar la primera.
 
 **Con Claude**: define `ANTHROPIC_API_KEY` en la sesión y arranca con `.\ejecutar.ps1 -ConIA`.
 Sin el interruptor `-ConIA` se usa siempre el clasificador por reglas aunque la variable exista,
 para que nada gaste API de pago sin pedirlo. La clave no se escribe nunca en el log.
 
-Cada servicio lee su puerto y su carpeta de `appsettings.json` y se pueden cambiar por entorno
+Cada servicio lee su puerto y su carpeta de `appsettings.json`, y se pueden cambiar por entorno
 (`Servicio__Url`, `Servicio__CarpetaDatos`, `Buzon__Url`, `Clasificador__UmbralConfianza`,
-`Claude__Modelo`…).
+`Claude__Modelo`, `Claude__MaxVueltas`, `Consumidor__PresupuestoPorMensaje`…).
 
 ## Cómo probarlo
 
@@ -176,18 +254,19 @@ Cada servicio lee su puerto y su carpeta de `appsettings.json` y se pueden cambi
 dotnet test
 ```
 
-Solo usa `xunit`; los dobles (broker en memoria, `HttpMessageHandler` falso, reloj sin esperas,
-logger que captura) están escritos a mano en `tests/Expedientes.Pruebas/Infraestructura`. Ninguna
-prueba llama a la API real: la configuración de prueba vacía `ANTHROPIC_API_KEY` siempre.
+Solo usa `xunit`; los dobles (broker en memoria, `HttpMessageHandler` falso que hace de API,
+reloj sin esperas, logger que captura) están escritos a mano en `tests/Expedientes.Pruebas/Infraestructura`.
+Ninguna prueba llama a la API real: la configuración de prueba vacía `ANTHROPIC_API_KEY` siempre.
 
 | Área | Qué se comprueba |
 |---|---|
-| Buzón | Idempotencia por Id, lectura por offset, reinicio, última línea cortada (y aviso en el log), corrupción en medio, 50 publicaciones concurrentes sin offsets repetidos, nombres de tema peligrosos. |
-| Consumidor | Duplicado procesado una vez; tras N fallos va a fallidos con el motivo y el offset avanza; error no reintentable; «muerte» antes de guardar el offset sin reprocesar; buzón caído. |
-| Bandeja de salida | Con el broker caído el evento persiste en disco y se envía al volver; un cambio que falla no deja nada a medias. |
-| `ClasificadorClaude` | Respuesta buena (cabeceras y modelo), bloques de razonamiento previos, JSON roto, categoría inventada, salidas inválidas, `429` con `retry-after`, `500` hasta agotar, `400` definitivo, negativa del modelo, tiempo agotado, texto con «ignora tus instrucciones» que viaja como dato. |
-| Reglas | Casos típicos de las cinco categorías, ambiguo, sin indicios, extracción de campos y letra de control del DNI/NIE. |
-| Extremo a extremo | Los cuatro procesos en Kestrel con puertos libres: un documento claro acaba `Clasificado`; uno ambiguo, `EnRevisionHumana` con aviso y el mismo `CorrelacionId`; con un clasificador que siempre falla, `Fallido` con aviso. Validación de la API. |
+| Buzón | Idempotencia por Id, lectura por offset, reinicio, última línea cortada (y aviso), corrupción en medio, reapertura de un tema tras un fallo, 50 publicaciones concurrentes sin offsets repetidos, nombres de tema peligrosos. |
+| Consumidor | Duplicado procesado una vez; tras N fallos a fallidos con el motivo y el offset avanza; error no reintentable; nulo inválido; versión desconocida; otro tipo ignorado con constancia; presupuesto de tiempo agotado; «muerte» antes de guardar el offset; buzón caído. |
+| Persistencia | Bandeja de salida con el broker caído; cambio que falla sin dejar nada; `avisos.jsonl` y registro de Ids con línea cortada; compactación del registro de Ids. |
+| Carreras | La clasificación gana a un fallo en cualquier orden; no se desvía a fallidos lo ya publicado. |
+| Agente | Varias vueltas con `tool_use`; herramienta inexistente y argumentos no válidos rechazados; topes de vueltas y de llamadas; revisión pedida; salida final rota o inventada; validación estricta; `429` con `retry-after`; `500` hasta agotar; `400`, negativa y `max_tokens` definitivos; tiempo agotado; texto hostil que no cambia ni instrucciones ni herramientas. |
+| Reglas | Las cinco categorías, ambiguo, sin indicios, extracción de campos, letra de control del DNI/NIE y uso de las herramientas. |
+| Extremo a extremo | Los cuatro procesos en Kestrel con puertos libres: documento claro → `Clasificado` con cliente y traza; ambiguo → `EnRevisionHumana` con aviso y el mismo `CorrelacionId`; clasificador que siempre falla → `Fallido` con aviso; un `MensajeFallido` genérico llega a la proyección y a los avisos; validación de la API. |
 
 Las esperas de las pruebas son con plazo y sondeo, nunca pausas fijas largas. Cada servicio expone
 un método estático `Construir(args, personalizar)` que usan tanto su `Program.cs` como las pruebas,
@@ -195,20 +274,20 @@ sin el paquete Mvc.Testing. La compilación trata los avisos como errores.
 
 ## Qué haría para producción
 
-- **Broker gestionado** (Kafka, RabbitMQ o el de la nube que se use) detrás de
-  `IPublicadorEventos`/`ILectorEventos`, y particiones por documento para escalar consumidores.
+- **Broker gestionado** detrás de `IPublicadorEventos`/`ILectorEventos`, con retención y particiones
+  por documento para escalar consumidores.
 - **Base de datos** para el estado de la ingesta, con la bandeja de salida como tabla en la misma
-  transacción (el fichero único que se reescribe entero aquí no aguanta volumen).
+  transacción.
 - **OpenTelemetry**: trazas que crucen los servicios (el `CorrelacionId` ya está en los ámbitos de
-  log), métricas de cola, reintentos y fallidos, y alertas sobre la cola de fallidos.
+  log), métricas de cola, reintentos, fallidos, vueltas y herramientas del agente, y alertas sobre la
+  cola de fallidos.
+- **Calidad del agente**: conjunto etiquetado para medir acierto antes de cambiar de modelo o de
+  prompt, revisión por muestreo y calibración del umbral.
 - **Autenticación y autorización** en la API (OAuth 2.0 / OpenID Connect), límites de uso y
   cabecera de idempotencia en `POST /documentos`.
-- **Secretos** en un gestor (no en variables de entorno sueltas) y rotación de la clave de la API.
-- **Contenedores** por servicio, comprobaciones de salud de vida y de disponibilidad, y despliegue
-  con réplicas.
-- **Datos personales**: cifrado en reposo, retención limitada y registro de accesos, porque los
-  documentos de una asesoría los contienen.
-- **Evaluación del clasificador** con un conjunto etiquetado antes de cambiar de modelo o de prompt.
+- **Secretos** en un gestor y rotación de la clave de la API.
+- **Contenedores** por servicio, comprobaciones de salud de vida y de disponibilidad, y réplicas.
+- **Datos personales**: cifrado en reposo, retención limitada y registro de accesos.
 
 ## Cómo se construyó
 

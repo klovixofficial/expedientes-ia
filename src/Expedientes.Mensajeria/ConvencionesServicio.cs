@@ -26,7 +26,7 @@ public sealed class OpcionesServicio
     public string CarpetaDatos { get; set; } = "";
 }
 
-/// <summary>Convenciones comunes a los cinco servicios: configuración, logging, JSON y salud.</summary>
+/// <summary>Convenciones comunes a los cuatro procesos: configuración, logging, JSON y salud.</summary>
 public static class ConvencionesServicio
 {
     /// <summary>

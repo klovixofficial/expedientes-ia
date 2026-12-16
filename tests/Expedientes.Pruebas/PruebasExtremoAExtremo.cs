@@ -10,7 +10,7 @@ namespace Expedientes.Pruebas;
 
 /// <summary>
 /// Recorridos completos: ingesta → buzón → clasificador → buzón → proyección y avisos.
-/// Los cinco procesos van por HTTP real en Kestrel; no se usa la API de Anthropic.
+/// Los cuatro procesos van por HTTP real en Kestrel; no se usa la API de Anthropic.
 /// </summary>
 public sealed class PruebasExtremoAExtremo
 {
