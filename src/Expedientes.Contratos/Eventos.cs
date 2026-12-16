@@ -37,8 +37,9 @@ public sealed record DocumentoRecibido(Guid DocumentoId, string NombreFichero, s
 /// <param name="Clasificador">Qué implementación clasificó (reglas o IA), para auditar.</param>
 /// <param name="Cliente">Cliente encontrado por la herramienta de catálogo, si lo hay.</param>
 /// <param name="FechaLimite">Fecha límite de respuesta según el calendario fiscal, si aplica.</param>
-/// <param name="Traza">Herramientas usadas, en orden. Los tres últimos campos son opcionales:
-/// añadirlos no rompe a quien lee la v1, así que la versión no cambia.</param>
+/// <param name="Traza">Herramientas usadas, en orden.</param>
+/// <param name="MotivoRevision">Por qué requiere revisión humana (umbral, herramienta, cliente...); nulo si no la requiere.
+/// Los cuatro últimos campos son opcionales: añadirlos no rompe a quien lee la v1, así que la versión no cambia.</param>
 public sealed record DocumentoClasificado(
     Guid DocumentoId,
     CategoriaDocumento Categoria,
@@ -49,7 +50,8 @@ public sealed record DocumentoClasificado(
     string Clasificador,
     ClienteAsesoria? Cliente = null,
     DateOnly? FechaLimite = null,
-    IReadOnlyList<PasoHerramienta>? Traza = null) : IEvento
+    IReadOnlyList<PasoHerramienta>? Traza = null,
+    string? MotivoRevision = null) : IEvento
 {
     public static string TipoEvento => "DocumentoClasificado";
     public static int VersionEvento => 1;

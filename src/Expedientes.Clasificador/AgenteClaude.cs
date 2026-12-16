@@ -155,10 +155,11 @@ public sealed class AgenteClaude : IClasificadorDocumentos
         };
     }
 
-    public async Task<ResultadoClasificacion> ClasificarAsync(string nombreFichero, string texto, CancellationToken ct)
+    public async Task<ResultadoClasificacion> ClasificarAsync(DocumentoAClasificar documento, CancellationToken ct)
     {
-        var sesion = new SesionHerramientas(_opciones.MaxLlamadasHerramientas, _logger);
-        var mensajes = new JsonArray(new JsonObject { ["role"] = "user", ["content"] = MensajeDocumento(nombreFichero, texto) });
+        ArgumentNullException.ThrowIfNull(documento);
+        var sesion = new SesionHerramientas(documento, _opciones.MaxLlamadasHerramientas, _logger);
+        var mensajes = new JsonArray(new JsonObject { ["role"] = "user", ["content"] = MensajeDocumento(documento.NombreFichero, documento.Texto) });
 
         for (var vuelta = 1; vuelta <= _opciones.MaxVueltas; vuelta++)
         {
@@ -171,7 +172,7 @@ public sealed class AgenteClaude : IClasificadorDocumentos
             switch (motivoParada)
             {
                 case "end_turn":
-                    return ValidarSalida(PrimerTexto(contenido)).Con(sesion);
+                    return sesion.Cerrar(ValidarSalida(PrimerTexto(contenido)));
 
                 case "tool_use":
                     // Se devuelve el turno del asistente tal cual (con sus bloques de razonamiento) y,

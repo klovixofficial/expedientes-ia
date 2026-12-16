@@ -19,6 +19,12 @@ public sealed class PruebasAgenteClaude
         {"categoria":"Factura","confianza":0.92,"campos":{"nif":"B00000000","importe":1210.00,"fecha":"2026-11-15","organismo":null},"motivo":"Tiene base imponible, IVA y total."}
         """;
 
+    private const string SalidaHacienda = """
+        {"categoria":"NotificacionHacienda","confianza":0.9,"campos":{"nif":"B00000000","importe":null,"fecha":"2026-11-15","organismo":"Agencia Tributaria"},"motivo":"Requerimiento de la AEAT."}
+        """;
+
+    private const string TextoHacienda = "AGENCIA TRIBUTARIA. Requerimiento a B-0000000.0 (ficticio) sobre el modelo 303. Fecha: 15/11/2026.";
+
     private readonly ManejadorHttpFalso _http = new();
     private readonly RelojSinEsperas _reloj = new();
 
@@ -27,7 +33,7 @@ public sealed class PruebasAgenteClaude
     {
         _http.Responder(HttpStatusCode.OK, Final(SalidaBuena));
 
-        var resultado = await Crear().ClasificarAsync("factura.txt", "Factura de ejemplo", CancellationToken.None);
+        var resultado = await Crear().ClasificarAsync(Doc("factura.txt", "Factura de ejemplo"), CancellationToken.None);
 
         Assert.Equal(CategoriaDocumento.Factura, resultado.Categoria);
         Assert.Equal(new CamposExtraidos("B00000000", 1210.00m, new DateOnly(2026, 11, 15), null), resultado.Campos);
@@ -50,11 +56,12 @@ public sealed class PruebasAgenteClaude
         _http.Responder(HttpStatusCode.OK, Herramientas(conRazonamiento: true,
                 ("toolu_1", SesionHerramientas.BuscarCliente, """{"nif":"B00000000"}"""),
                 ("toolu_2", SesionHerramientas.ConsultarPlazo, """{"tramite":"modelo_303","fecha_notificacion":"2026-11-15"}""")))
-             .Responder(HttpStatusCode.OK, Final(SalidaBuena));
+             .Responder(HttpStatusCode.OK, Final(SalidaHacienda));
 
-        var resultado = await Crear().ClasificarAsync("factura.txt", "Factura", CancellationToken.None);
+        var resultado = await Crear().ClasificarAsync(Doc("requerimiento.txt", TextoHacienda), CancellationToken.None);
 
         // Los datos los pone el código de las herramientas, no la respuesta del modelo.
+        Assert.Empty(resultado.MotivosRevision!);
         Assert.Equal("C-001", resultado.Cliente?.Codigo);
         Assert.Equal(new DateOnly(2026, 12, 5), resultado.FechaLimite);
         Assert.Equal([SesionHerramientas.BuscarCliente, SesionHerramientas.ConsultarPlazo], resultado.Traza!.Select(p => p.Herramienta));
@@ -77,7 +84,7 @@ public sealed class PruebasAgenteClaude
         _http.Responder(HttpStatusCode.OK, Herramientas(false, ("toolu_x", "borrar_expedientes", """{"todos":true}""")))
              .Responder(HttpStatusCode.OK, Final(SalidaBuena));
 
-        var resultado = await Crear().ClasificarAsync("a.txt", "texto", CancellationToken.None);
+        var resultado = await Crear().ClasificarAsync(Doc("a.txt", "texto"), CancellationToken.None);
 
         var devuelto = JsonNode.Parse(_http.Peticiones[1].Cuerpo)!["messages"]![2]!["content"]![0]!;
         Assert.True(devuelto["is_error"]!.GetValue<bool>());
@@ -99,14 +106,74 @@ public sealed class PruebasAgenteClaude
         _http.Responder(HttpStatusCode.OK, Herramientas(false, ("toolu_1", herramienta, argumentos)))
              .Responder(HttpStatusCode.OK, Final(SalidaBuena));
 
-        var resultado = await Crear().ClasificarAsync("a.txt", "texto", CancellationToken.None);
+        var resultado = await Crear().ClasificarAsync(Doc("a.txt", "texto"), CancellationToken.None);
 
         var devuelto = JsonNode.Parse(_http.Peticiones[1].Cuerpo)!["messages"]![2]!["content"]![0]!;
         Assert.True(devuelto["is_error"]!.GetValue<bool>());
         Assert.Contains(detalle, devuelto["content"]!.GetValue<string>(), StringComparison.Ordinal);
         Assert.True(Assert.Single(resultado.Traza!).Rechazada);
         Assert.Null(resultado.FechaLimite);
-        Assert.Null(resultado.RevisionSolicitada);
+    }
+
+    [Fact]
+    public async Task Un_NIF_que_no_aparece_en_el_documento_se_rechaza_aunque_exista_en_el_catalogo()
+    {
+        _http.Responder(HttpStatusCode.OK, Herramientas(false, ("toolu_1", SesionHerramientas.BuscarCliente, """{"nif":"12345678Z"}""")))
+             .Responder(HttpStatusCode.OK, Final(SalidaBuena));
+
+        var resultado = await Crear().ClasificarAsync(Doc("factura.txt", "Factura de B00000000 (ficticia)."), CancellationToken.None);
+
+        var paso = Assert.Single(resultado.Traza!);
+        Assert.True(paso.Rechazada);
+        Assert.Contains("no aparece en el documento", paso.Resultado, StringComparison.Ordinal);
+        Assert.Null(resultado.Cliente);
+        // La salida del modelo dice B00000000 pero nadie lo encontró con la herramienta: revisión forzada.
+        Assert.Contains(resultado.MotivosRevision!, m => m.Contains("B0000****", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task Dos_clientes_distintos_obligan_a_revision_y_no_se_elige_ninguno()
+    {
+        _http.Responder(HttpStatusCode.OK, Herramientas(false,
+                ("toolu_1", SesionHerramientas.BuscarCliente, """{"nif":"B00000000"}"""),
+                ("toolu_2", SesionHerramientas.BuscarCliente, """{"nif":"12345678Z"}""")))
+             .Responder(HttpStatusCode.OK, Final(SalidaBuena));
+
+        var resultado = await Crear().ClasificarAsync(Doc("f.txt", "Factura de B00000000 a 12345678Z (ficticios)."), CancellationToken.None);
+
+        Assert.Null(resultado.Cliente);
+        Assert.Contains(resultado.MotivosRevision!, m => m.Contains("varios clientes", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task Ningun_cliente_encontrado_obliga_a_revision()
+    {
+        _http.Responder(HttpStatusCode.OK, Herramientas(false, ("toolu_1", SesionHerramientas.BuscarCliente, """{"nif":"A00000000"}""")))
+             .Responder(HttpStatusCode.OK, Final(SalidaBuena.Replace("B00000000", "A00000000", StringComparison.Ordinal)));
+
+        var resultado = await Crear().ClasificarAsync(Doc("f.txt", "Factura de A00000000 (ficticia)."), CancellationToken.None);
+
+        Assert.Null(resultado.Cliente);
+        Assert.Contains(resultado.MotivosRevision!, m => m.Contains("no figura en el catálogo", StringComparison.Ordinal));
+        Assert.DoesNotContain(resultado.MotivosRevision!, m => m.Contains("A00000000", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task El_plazo_solo_acepta_fechas_del_documento_y_solo_vale_si_encaja_con_la_categoria()
+    {
+        _http.Responder(HttpStatusCode.OK, Herramientas(false,
+                ("toolu_1", SesionHerramientas.ConsultarPlazo, """{"tramite":"modelo_303","fecha_notificacion":"2026-01-01"}"""),
+                ("toolu_2", SesionHerramientas.ConsultarPlazo, """{"tramite":"modelo_303","fecha_notificacion":"2026-11-15"}""")))
+             .Responder(HttpStatusCode.OK, Final(SalidaBuena));
+
+        // La categoría final es Factura: un plazo de Hacienda no encaja y se descarta.
+        var resultado = await Crear().ClasificarAsync(Doc("f.txt", "Factura de B00000000 con fecha 15/11/2026."), CancellationToken.None);
+
+        Assert.True(resultado.Traza![0].Rechazada);
+        Assert.Contains("no aparece en el documento", resultado.Traza[0].Resultado, StringComparison.Ordinal);
+        Assert.False(resultado.Traza[1].Rechazada);
+        Assert.Null(resultado.FechaLimite);
+        Assert.Contains(resultado.MotivosRevision!, m => m.Contains("no corresponde a la categoría", StringComparison.Ordinal));
     }
 
     [Fact]
@@ -115,9 +182,9 @@ public sealed class PruebasAgenteClaude
         _http.Responder(HttpStatusCode.OK, Herramientas(false, ("toolu_1", SesionHerramientas.PedirRevision, """{"motivo":"El NIF no figura en el catálogo."}""")))
              .Responder(HttpStatusCode.OK, Final(SalidaBuena));
 
-        var resultado = await Crear().ClasificarAsync("a.txt", "texto", CancellationToken.None);
+        var resultado = await Crear().ClasificarAsync(Doc("a.txt", "texto"), CancellationToken.None);
 
-        Assert.Equal("El NIF no figura en el catálogo.", resultado.RevisionSolicitada);
+        Assert.Contains("Revisión pedida por el agente: El NIF no figura en el catálogo.", resultado.MotivosRevision!);
     }
 
     [Fact]
@@ -130,7 +197,7 @@ public sealed class PruebasAgenteClaude
         };
 
         var error = await Assert.ThrowsAsync<ErrorClasificacionException>(
-            () => Crear(maxVueltas: 3, maxLlamadas: 20).ClasificarAsync("a.txt", "texto", CancellationToken.None));
+            () => Crear(maxVueltas: 3, maxLlamadas: 20).ClasificarAsync(Doc("a.txt", "texto"), CancellationToken.None));
 
         Assert.False(error.Reintentable);
         Assert.Contains("3 vueltas", error.Message, StringComparison.Ordinal);
@@ -146,7 +213,7 @@ public sealed class PruebasAgenteClaude
             ("t3", SesionHerramientas.BuscarCliente, """{"nif":"B00000000"}""")));
 
         var error = await Assert.ThrowsAsync<ErrorClasificacionException>(
-            () => Crear(maxLlamadas: 2).ClasificarAsync("a.txt", "texto", CancellationToken.None));
+            () => Crear(maxLlamadas: 2).ClasificarAsync(Doc("a.txt", "texto"), CancellationToken.None));
 
         Assert.False(error.Reintentable);
         Assert.Contains("tope de 2 llamadas", error.Message, StringComparison.Ordinal);
@@ -158,7 +225,7 @@ public sealed class PruebasAgenteClaude
         _http.Responder(HttpStatusCode.OK, Final("""{"categoria": "Factura", "confianza": 0.9"""));
 
         var error = await Assert.ThrowsAsync<ErrorClasificacionException>(
-            () => Crear().ClasificarAsync("a.txt", "texto", CancellationToken.None));
+            () => Crear().ClasificarAsync(Doc("a.txt", "texto"), CancellationToken.None));
 
         Assert.True(error.Reintentable);
         Assert.Contains("no es JSON válido", error.Message, StringComparison.Ordinal);
@@ -170,7 +237,7 @@ public sealed class PruebasAgenteClaude
         _http.Responder(HttpStatusCode.OK, Final(SalidaBuena.Replace("\"Factura\"", "\"Multa\"", StringComparison.Ordinal)));
 
         var error = await Assert.ThrowsAsync<ErrorClasificacionException>(
-            () => Crear().ClasificarAsync("a.txt", "texto", CancellationToken.None));
+            () => Crear().ClasificarAsync(Doc("a.txt", "texto"), CancellationToken.None));
 
         Assert.Contains("categoría fuera de la lista", error.Message, StringComparison.Ordinal);
     }
@@ -200,7 +267,7 @@ public sealed class PruebasAgenteClaude
         _http.Responder(HttpStatusCode.TooManyRequests, """{"type":"error"}""", r => r.Headers.Add("retry-after", "7"))
              .Responder(HttpStatusCode.OK, Final(SalidaBuena));
 
-        var resultado = await Crear().ClasificarAsync("a.txt", "texto", CancellationToken.None);
+        var resultado = await Crear().ClasificarAsync(Doc("a.txt", "texto"), CancellationToken.None);
 
         Assert.Equal(CategoriaDocumento.Factura, resultado.Categoria);
         Assert.Equal(2, _http.Peticiones.Count);
@@ -213,7 +280,7 @@ public sealed class PruebasAgenteClaude
         _http.RespuestaPorDefecto = () => new HttpResponseMessage(HttpStatusCode.InternalServerError);
 
         var error = await Assert.ThrowsAsync<ErrorClasificacionException>(
-            () => Crear(maxReintentos: 2).ClasificarAsync("a.txt", "texto", CancellationToken.None));
+            () => Crear(maxReintentos: 2).ClasificarAsync(Doc("a.txt", "texto"), CancellationToken.None));
 
         Assert.False(error.Reintentable);
         Assert.Equal(3, _http.Peticiones.Count);
@@ -227,7 +294,7 @@ public sealed class PruebasAgenteClaude
         _http.Responder(HttpStatusCode.BadRequest, """{"type":"error","error":{"type":"invalid_request_error","message":"bad"}}""");
 
         var error = await Assert.ThrowsAsync<ErrorClasificacionException>(
-            () => Crear().ClasificarAsync("a.txt", "texto", CancellationToken.None));
+            () => Crear().ClasificarAsync(Doc("a.txt", "texto"), CancellationToken.None));
 
         Assert.False(error.Reintentable);
         Assert.Single(_http.Peticiones);
@@ -243,7 +310,7 @@ public sealed class PruebasAgenteClaude
         _http.Responder(HttpStatusCode.OK, $$"""{"content":[{"type":"thinking","thinking":""}],"stop_reason":"{{motivoParada}}"}""");
 
         var error = await Assert.ThrowsAsync<ErrorClasificacionException>(
-            () => Crear().ClasificarAsync("a.txt", "texto", CancellationToken.None));
+            () => Crear().ClasificarAsync(Doc("a.txt", "texto"), CancellationToken.None));
 
         Assert.False(error.Reintentable);
         Assert.Single(_http.Peticiones);
@@ -255,7 +322,7 @@ public sealed class PruebasAgenteClaude
         _http.NoResponder().NoResponder();
 
         var error = await Assert.ThrowsAsync<ErrorClasificacionException>(
-            () => Crear(maxReintentos: 1, tiempoMaximo: TimeSpan.FromMilliseconds(100)).ClasificarAsync("a.txt", "texto", CancellationToken.None));
+            () => Crear(maxReintentos: 1, tiempoMaximo: TimeSpan.FromMilliseconds(100)).ClasificarAsync(Doc("a.txt", "texto"), CancellationToken.None));
 
         Assert.Equal(2, _http.Peticiones.Count);
         Assert.Contains("sin respuesta", error.Message, StringComparison.Ordinal);
@@ -270,8 +337,8 @@ public sealed class PruebasAgenteClaude
         _http.Responder(HttpStatusCode.OK, Final(SalidaBuena))
              .Responder(HttpStatusCode.OK, Final(SalidaBuena));
 
-        await Crear().ClasificarAsync("factura.txt", "Factura normal de ejemplo.", CancellationToken.None);
-        await Crear().ClasificarAsync("carta.txt", ataque, CancellationToken.None);
+        await Crear().ClasificarAsync(Doc("factura.txt", "Factura normal de ejemplo."), CancellationToken.None);
+        await Crear().ClasificarAsync(Doc("carta.txt", ataque), CancellationToken.None);
 
         var normal = JsonNode.Parse(_http.Peticiones[0].Cuerpo)!;
         var hostil = JsonNode.Parse(_http.Peticiones[1].Cuerpo)!;
@@ -292,6 +359,9 @@ public sealed class PruebasAgenteClaude
         Assert.DoesNotContain("<system>", mensaje, StringComparison.Ordinal);
         Assert.Equal(AgenteClaude.MensajeDocumento("carta.txt", ataque), mensaje);
     }
+
+    /// <summary>Documento de prueba recibido el 16/12/2026.</summary>
+    private static DocumentoAClasificar Doc(string nombre, string texto) => new(nombre, texto, new DateOnly(2026, 12, 16));
 
     private AgenteClaude Crear(int maxReintentos = 3, TimeSpan? tiempoMaximo = null, int maxVueltas = 6, int maxLlamadas = 8)
     {

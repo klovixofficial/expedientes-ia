@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Text.Json;
 using Expedientes.Contratos;
 using Expedientes.Mensajeria;
@@ -35,7 +36,9 @@ public sealed class ManejadorDocumentoRecibido(
         ResultadoClasificacion resultado;
         try
         {
-            resultado = await clasificador.ClasificarAsync(evento.NombreFichero, evento.Texto, ct);
+            var documento = new DocumentoAClasificar(
+                evento.NombreFichero, evento.Texto, DateOnly.FromDateTime(contexto.Sobre.OcurridoUtc.UtcDateTime));
+            resultado = await clasificador.ClasificarAsync(documento, ct);
         }
         catch (ErrorClasificacionException ex) when (!ex.Reintentable)
         {
@@ -43,22 +46,29 @@ public sealed class ManejadorDocumentoRecibido(
         }
 
         var umbral = opciones.Value.UmbralConfianza;
-        // A revisión si la confianza no llega al umbral o si el agente lo pidió con su herramienta.
-        var requiereRevision = resultado.Confianza < umbral || resultado.RevisionSolicitada is not null;
-        var motivo = resultado.RevisionSolicitada is { } pedida
-            ? $"{resultado.Motivo} Revisión solicitada: {pedida}"
-            : resultado.Motivo;
+        // A revisión si la confianza no llega al umbral o si las herramientas o el código lo piden.
+        // El motivo que verá la persona es el verdadero, uno por cada causa.
+        var motivosRevision = new List<string>();
+        if (resultado.Confianza < umbral)
+        {
+            motivosRevision.Add(string.Create(CultureInfo.GetCultureInfo("es-ES"),
+                $"Confianza {resultado.Confianza:0.00} por debajo del umbral {umbral:0.00}."));
+        }
+
+        motivosRevision.AddRange(resultado.MotivosRevision ?? []);
+        var requiereRevision = motivosRevision.Count > 0;
         var clasificado = new DocumentoClasificado(
             evento.DocumentoId,
             resultado.Categoria,
             resultado.Confianza,
             resultado.Campos,
-            motivo,
+            resultado.Motivo,
             requiereRevision,
             clasificador.Nombre,
             resultado.Cliente,
             resultado.FechaLimite,
-            resultado.Traza ?? []);
+            resultado.Traza ?? [],
+            requiereRevision ? string.Join(" ", motivosRevision) : null);
 
         var sobre = SobreEvento.Crear(
             IdClasificado(contexto.Sobre),

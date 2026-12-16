@@ -18,7 +18,7 @@ public sealed class AvisoRevisionHumana(RegistroAvisos registro, TimeProvider re
             TipoAviso.RevisionHumana,
             evento.DocumentoId,
             contexto.Sobre.CorrelacionId,
-            $"Confianza {evento.Confianza:0.00} por debajo del umbral. {evento.Motivo}",
+            evento.MotivoRevision ?? $"Requiere revisión humana. {evento.Motivo}",
             evento.Categoria,
             evento.Confianza,
             reloj.GetUtcNow()), ct);

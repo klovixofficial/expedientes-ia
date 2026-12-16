@@ -89,8 +89,10 @@ public static class ServicioIngesta
             return Cambio.ConEventos(new EventoPendiente(Temas.DocumentosRecibidos, sobre));
         }, ct);
 
-        logs.CreateLogger(typeof(ServicioIngesta)).LogInformation(
-            "Documento {DocumentoId} ({NombreFichero}, {Caracteres} caracteres) recibido", id, nombre, texto.Length);
+        // El nombre del fichero puede llevar datos personales: solo en Debug.
+        var logger = logs.CreateLogger(typeof(ServicioIngesta));
+        logger.LogInformation("Documento {DocumentoId} ({Caracteres} caracteres) recibido", id, texto.Length);
+        logger.LogDebug("Documento {DocumentoId}: fichero {NombreFichero}", id, nombre);
         return Results.Accepted($"/documentos/{id}", new RespuestaAlta(id, EstadoDocumento.Recibido, correlacion));
     }
 

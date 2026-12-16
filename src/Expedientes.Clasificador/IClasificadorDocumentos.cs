@@ -4,8 +4,8 @@ namespace Expedientes.Clasificador;
 
 /// <summary>Resultado ya validado de una clasificación.</summary>
 /// <param name="Cliente">Lo que encontró la herramienta de catálogo (no lo que diga el modelo).</param>
-/// <param name="FechaLimite">Lo que calculó la herramienta de plazos.</param>
-/// <param name="RevisionSolicitada">Motivo, si se pidió revisión humana con la herramienta.</param>
+/// <param name="FechaLimite">Lo que calculó la herramienta de plazos, si encaja con la categoría.</param>
+/// <param name="MotivosRevision">Por qué debe revisarlo una persona, según las herramientas y el código.</param>
 /// <param name="Traza">Herramientas usadas, en orden.</param>
 public sealed record ResultadoClasificacion(
     CategoriaDocumento Categoria,
@@ -14,22 +14,8 @@ public sealed record ResultadoClasificacion(
     string Motivo,
     ClienteAsesoria? Cliente = null,
     DateOnly? FechaLimite = null,
-    string? RevisionSolicitada = null,
-    IReadOnlyList<PasoHerramienta>? Traza = null)
-{
-    /// <summary>Completa el resultado con lo que dejaron las herramientas de la sesión.</summary>
-    public ResultadoClasificacion Con(SesionHerramientas sesion)
-    {
-        ArgumentNullException.ThrowIfNull(sesion);
-        return this with
-        {
-            Cliente = sesion.Cliente,
-            FechaLimite = sesion.FechaLimite,
-            RevisionSolicitada = sesion.RevisionSolicitada,
-            Traza = [.. sesion.Traza],
-        };
-    }
-}
+    IReadOnlyList<string>? MotivosRevision = null,
+    IReadOnlyList<PasoHerramienta>? Traza = null);
 
 /// <summary>
 /// Clasifica un documento. La IA vive detrás de esta interfaz: el resto del sistema no sabe
@@ -41,7 +27,7 @@ public interface IClasificadorDocumentos
     string Nombre { get; }
 
     /// <summary>Clasifica o lanza <see cref="ErrorClasificacionException"/>; nunca devuelve un resultado inventado.</summary>
-    Task<ResultadoClasificacion> ClasificarAsync(string nombreFichero, string texto, CancellationToken ct);
+    Task<ResultadoClasificacion> ClasificarAsync(DocumentoAClasificar documento, CancellationToken ct);
 }
 
 /// <summary>La clasificación no se pudo hacer.</summary>

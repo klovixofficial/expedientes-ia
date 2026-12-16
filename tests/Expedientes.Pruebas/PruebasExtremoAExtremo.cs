@@ -42,6 +42,7 @@ public sealed class PruebasExtremoAExtremo
 
         Assert.True(documento.Confianza < 0.75);
         Assert.Equal(TipoAviso.RevisionHumana, aviso.Tipo);
+        Assert.StartsWith("Confianza 0,41 por debajo del umbral 0,75", aviso.Motivo, StringComparison.Ordinal);
         // El CorrelacionId de la cabecera ha cruzado los cuatro servicios.
         Assert.Equal(correlacion, alta.CorrelacionId);
         Assert.Equal(correlacion, aviso.CorrelacionId);

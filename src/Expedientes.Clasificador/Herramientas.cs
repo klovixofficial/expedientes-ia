@@ -1,4 +1,5 @@
 using System.Globalization;
+using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
@@ -19,63 +20,84 @@ public static class CatalogoAsesoria
         ["X1234567L"] = new("C-003", "Otra Persona Ficticia", "X1234567L"),
     };
 
-    /// <summary>Trámite → días naturales para responder (calendario ficticio).</summary>
-    public static IReadOnlyDictionary<string, int> Plazos { get; } = new Dictionary<string, int>(StringComparer.Ordinal)
-    {
-        ["requerimiento_hacienda"] = 10,
-        ["liquidacion_provisional"] = 10,
-        ["modelo_303"] = 20,
-        ["reclamacion_deuda_tgss"] = 30,
-        ["providencia_apremio"] = 15,
-    };
+    /// <summary>Trámite → días naturales para responder y categoría a la que pertenece (calendario ficticio).</summary>
+    public static IReadOnlyDictionary<string, (int Dias, CategoriaDocumento Categoria)> Plazos { get; } =
+        new Dictionary<string, (int, CategoriaDocumento)>(StringComparer.Ordinal)
+        {
+            ["requerimiento_hacienda"] = (10, CategoriaDocumento.NotificacionHacienda),
+            ["liquidacion_provisional"] = (10, CategoriaDocumento.NotificacionHacienda),
+            ["modelo_303"] = (20, CategoriaDocumento.NotificacionHacienda),
+            ["reclamacion_deuda_tgss"] = (30, CategoriaDocumento.NotificacionSeguridadSocial),
+            ["providencia_apremio"] = (15, CategoriaDocumento.NotificacionSeguridadSocial),
+        };
 }
+
+/// <summary>Lo que se clasifica: el documento y su fecha de recepción.</summary>
+public sealed record DocumentoAClasificar(string NombreFichero, string Texto, DateOnly FechaRecepcion);
 
 /// <summary>Resultado de ejecutar (o rechazar) una herramienta, tal y como vuelve al modelo.</summary>
 public sealed record ResultadoHerramienta(string Contenido, bool EsError);
 
 /// <summary>
 /// Las herramientas del agente y su ejecución para UN documento. Es una lista cerrada:
-/// cualquier nombre fuera de ella, o cualquier argumento que no cumpla el esquema, se rechaza
-/// sin ejecutar nada y el rechazo vuelve al modelo como error. Las herramientas son locales,
-/// deterministas y sin red; ninguna escribe fuera de esta sesión.
+/// cualquier nombre fuera de ella, o cualquier argumento que no cumpla el esquema o no esté
+/// respaldado por el propio documento, se rechaza sin ejecutar nada; el rechazo vuelve al modelo
+/// como error y queda en la traza. Las herramientas son locales, deterministas y sin red.
 /// </summary>
 /// <remarks>
-/// El cliente, la fecha límite y la petición de revisión salen de lo que ejecutan estas
-/// herramientas, no de lo que el modelo diga en su respuesta final: el modelo decide qué
-/// consultar, pero los datos los pone el código.
+/// <para>Lo que se garantiza, en código y no en el prompt:</para>
+/// <list type="bullet">
+/// <item><c>buscar_cliente_por_nif</c> solo acepta un NIF que aparece en el texto del documento
+/// (sin espacios, guiones ni puntos, en mayúsculas). Un NIF inventado o inyectado se rechaza.</item>
+/// <item><c>consultar_plazo</c> solo acepta la fecha de recepción o una fecha que aparece en el
+/// documento; y el plazo solo se conserva si el trámite es de la categoría final del documento.</item>
+/// <item>Al cerrar, el código fuerza la revisión humana si se encontraron varios clientes distintos,
+/// si hay un NIF y ningún cliente, si el plazo no encaja con la categoría o si se pidió revisión.</item>
+/// <item>El cliente y la fecha límite del resultado salen de estas ejecuciones, nunca del texto
+/// final del modelo.</item>
+/// </list>
 /// </remarks>
-public sealed partial class SesionHerramientas(int maxLlamadas, ILogger logger)
+public sealed partial class SesionHerramientas
 {
     public const string BuscarCliente = "buscar_cliente_por_nif";
     public const string ConsultarPlazo = "consultar_plazo";
     public const string PedirRevision = "pedir_revision_humana";
 
+    private readonly int _maxLlamadas;
+    private readonly ILogger _logger;
+    private readonly string _textoParaNif;
+    private readonly HashSet<DateOnly> _fechasValidas;
     private readonly List<PasoHerramienta> _traza = [];
+    private readonly List<ClienteAsesoria> _clientes = [];
+    private readonly List<string> _revisionesPedidas = [];
+    private string? _ultimoNifBuscado;
+    private (DateOnly Limite, CategoriaDocumento Categoria, string Tramite)? _plazo;
+
+    public SesionHerramientas(DocumentoAClasificar documento, int maxLlamadas, ILogger logger)
+    {
+        ArgumentNullException.ThrowIfNull(documento);
+        _maxLlamadas = maxLlamadas;
+        _logger = logger;
+        _textoParaNif = NormalizarNif($"{documento.NombreFichero}\n{documento.Texto}");
+        _fechasValidas = [documento.FechaRecepcion, .. FechasEnTexto(documento.Texto)];
+    }
 
     public static IReadOnlyList<string> Nombres { get; } = [BuscarCliente, ConsultarPlazo, PedirRevision];
 
-    public ClienteAsesoria? Cliente { get; private set; }
-
-    public DateOnly? FechaLimite { get; private set; }
-
-    public string? RevisionSolicitada { get; private set; }
-
     public IReadOnlyList<PasoHerramienta> Traza => _traza;
 
-    public int Llamadas => _traza.Count;
-
     /// <summary>Verdadero si ya se usaron todas las llamadas permitidas.</summary>
-    public bool Agotada => _traza.Count >= maxLlamadas;
+    public bool Agotada => _traza.Count >= _maxLlamadas;
 
     /// <summary>Definiciones para la API Messages, con <c>strict</c> para que los argumentos cumplan el esquema.</summary>
     public static JsonArray Definiciones() => new(
         Definicion(BuscarCliente,
-            "Busca en el catálogo de clientes de la asesoría el titular de un NIF, NIE o CIF español. " +
-            "Úsala cuando el documento tenga un NIF del cliente.",
-            new JsonObject { ["nif"] = new JsonObject { ["type"] = "string", ["description"] = "NIF, NIE o CIF sin espacios ni guiones, p. ej. B00000000." } }),
+            "Busca en el catálogo de clientes de la asesoría el titular de un NIF, NIE o CIF español que " +
+            "aparezca en el documento. Un NIF que no esté en el documento se rechaza.",
+            new JsonObject { ["nif"] = new JsonObject { ["type"] = "string", ["description"] = "NIF, NIE o CIF tal y como aparece en el documento." } }),
         Definicion(ConsultarPlazo,
-            "Devuelve la fecha límite para responder a una notificación según el calendario de la asesoría. " +
-            "Úsala con notificaciones de Hacienda o de la Seguridad Social que tengan fecha.",
+            "Devuelve la fecha límite para responder a una notificación de Hacienda o de la Seguridad Social " +
+            "según el calendario de la asesoría. La fecha debe ser una del documento.",
             new JsonObject
             {
                 ["tramite"] = new JsonObject
@@ -111,16 +133,21 @@ public sealed partial class SesionHerramientas(int maxLlamadas, ILogger logger)
             resultado = Rechazo($"Argumentos no válidos para {nombre}: {ex.Message}");
         }
 
-        _traza.Add(new PasoHerramienta(_traza.Count + 1, Resumir(nombre), textoArgumentos, resultado.Contenido, resultado.EsError));
+        var orden = _traza.Count + 1;
+        _traza.Add(new PasoHerramienta(orden, Resumir(nombre), textoArgumentos, resultado.Contenido, resultado.EsError));
+
+        // En Information y Warning, sin datos personales (NIF, nombres): solo qué herramienta y cómo fue.
+        // El detalle completo, en Debug.
         if (resultado.EsError)
         {
-            logger.LogWarning("Herramienta {Herramienta} rechazada ({Argumentos}): {Resultado}", Resumir(nombre), textoArgumentos, resultado.Contenido);
+            _logger.LogWarning("Herramienta {Herramienta} rechazada (paso {Orden})", Resumir(nombre), orden);
         }
         else
         {
-            logger.LogInformation("Herramienta {Herramienta}({Argumentos}) → {Resultado}", nombre, textoArgumentos, resultado.Contenido);
+            _logger.LogInformation("Herramienta {Herramienta} ejecutada (paso {Orden})", nombre, orden);
         }
 
+        _logger.LogDebug("Herramienta {Herramienta}({Argumentos}) → {Resultado}", Resumir(nombre), textoArgumentos, resultado.Contenido);
         return resultado;
     }
 
@@ -128,21 +155,75 @@ public sealed partial class SesionHerramientas(int maxLlamadas, ILogger logger)
     public ResultadoHerramienta Ejecutar(string nombre, object argumentos)
         => Ejecutar(nombre, JsonSerializer.SerializeToElement(argumentos));
 
+    /// <summary>
+    /// Cierra la sesión con la clasificación final y aplica las reglas que decide el código:
+    /// cliente único, plazo coherente con la categoría y revisión forzada cuando algo no cuadra.
+    /// </summary>
+    public ResultadoClasificacion Cerrar(ResultadoClasificacion resultado)
+    {
+        ArgumentNullException.ThrowIfNull(resultado);
+        var motivos = new List<string>(_revisionesPedidas);
+
+        var distintos = _clientes.DistinctBy(c => c.Codigo).ToList();
+        ClienteAsesoria? cliente = null;
+        if (distintos.Count > 1)
+        {
+            motivos.Add($"Aparecen varios clientes distintos ({string.Join(", ", distintos.Select(c => c.Codigo))}).");
+        }
+        else if (distintos.Count == 1)
+        {
+            cliente = distintos[0];
+        }
+        else if ((_ultimoNifBuscado ?? resultado.Campos.Nif) is { } nif)
+        {
+            motivos.Add($"El NIF {Privacidad.EnmascararNif(nif)} no figura en el catálogo de clientes.");
+        }
+
+        DateOnly? fechaLimite = null;
+        if (_plazo is { } plazo)
+        {
+            if (plazo.Categoria == resultado.Categoria)
+            {
+                fechaLimite = plazo.Limite;
+            }
+            else
+            {
+                motivos.Add($"Se consultó el plazo de «{plazo.Tramite}», que no corresponde a la categoría {resultado.Categoria}.");
+            }
+        }
+
+        return resultado with
+        {
+            Cliente = cliente,
+            FechaLimite = fechaLimite,
+            MotivosRevision = motivos,
+            Traza = [.. _traza],
+        };
+    }
+
     private ResultadoHerramienta Buscar(JsonElement argumentos)
     {
-        var nif = TextoObligatorio(argumentos, "nif", [ "nif" ], 12).Trim().ToUpperInvariant();
+        var nif = NormalizarNif(TextoObligatorio(argumentos, "nif", ["nif"], 20));
         if (!FormatoNif().IsMatch(nif))
         {
-            throw new ArgumentoNoValidoException($"«{Resumir(nif)}» no tiene formato de NIF, NIE o CIF.");
+            throw new ArgumentoNoValidoException("no tiene formato de NIF, NIE o CIF.");
         }
 
+        if (!_textoParaNif.Contains(nif, StringComparison.Ordinal))
+        {
+            // El modelo solo puede buscar lo que el documento dice: así un NIF inventado, o uno que
+            // el texto intente colar por otra vía, no llega al catálogo.
+            throw new ArgumentoNoValidoException("ese NIF no aparece en el documento.");
+        }
+
+        _ultimoNifBuscado = nif;
         if (CatalogoAsesoria.Clientes.TryGetValue(nif, out var cliente))
         {
-            Cliente = cliente;
-            return Exito(new JsonObject { ["encontrado"] = true, ["codigo"] = cliente.Codigo, ["nombre"] = cliente.Nombre, ["nif"] = cliente.Nif });
+            _clientes.Add(cliente);
+            return Exito(new JsonObject { ["encontrado"] = true, ["codigo"] = cliente.Codigo, ["nombre"] = cliente.Nombre });
         }
 
-        return Exito(new JsonObject { ["encontrado"] = false, ["nif"] = nif });
+        return Exito(new JsonObject { ["encontrado"] = false });
     }
 
     private ResultadoHerramienta Plazo(JsonElement argumentos)
@@ -150,23 +231,27 @@ public sealed partial class SesionHerramientas(int maxLlamadas, ILogger logger)
         string[] permitidas = ["tramite", "fecha_notificacion"];
         var tramite = TextoObligatorio(argumentos, "tramite", permitidas, 40);
         var textoFecha = TextoObligatorio(argumentos, "fecha_notificacion", permitidas, 10);
-        if (!CatalogoAsesoria.Plazos.TryGetValue(tramite, out var dias))
+        if (!CatalogoAsesoria.Plazos.TryGetValue(tramite, out var datos))
         {
             throw new ArgumentoNoValidoException($"trámite desconocido «{Resumir(tramite)}».");
         }
 
-        if (!DateOnly.TryParseExact(textoFecha, "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out var fecha)
-            || fecha.Year is < 2000 or > 2100)
+        if (!DateOnly.TryParseExact(textoFecha, "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out var fecha))
         {
             throw new ArgumentoNoValidoException($"fecha «{Resumir(textoFecha)}» no válida (AAAA-MM-DD).");
         }
 
-        var limite = fecha.AddDays(dias);
-        FechaLimite = limite;
+        if (!_fechasValidas.Contains(fecha))
+        {
+            throw new ArgumentoNoValidoException("la fecha no aparece en el documento ni es la de recepción.");
+        }
+
+        var limite = fecha.AddDays(datos.Dias);
+        _plazo = (limite, datos.Categoria, tramite);
         return Exito(new JsonObject
         {
             ["tramite"] = tramite,
-            ["dias_naturales"] = dias,
+            ["dias_naturales"] = datos.Dias,
             ["fecha_limite"] = limite.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture),
         });
     }
@@ -179,7 +264,7 @@ public sealed partial class SesionHerramientas(int maxLlamadas, ILogger logger)
             throw new ArgumentoNoValidoException("el motivo está vacío.");
         }
 
-        RevisionSolicitada = motivo;
+        _revisionesPedidas.Add($"Revisión pedida por el agente: {motivo}");
         return Exito(new JsonObject { ["registrado"] = true });
     }
 
@@ -208,6 +293,32 @@ public sealed partial class SesionHerramientas(int maxLlamadas, ILogger logger)
         return texto.Length <= maximo ? texto : throw new ArgumentoNoValidoException($"«{clave}» supera {maximo} caracteres.");
     }
 
+    /// <summary>Mayúsculas y sin espacios, guiones ni puntos: «b-0000000.0» y «B00000000» son el mismo NIF.</summary>
+    internal static string NormalizarNif(string texto)
+    {
+        var resultado = new StringBuilder(texto.Length);
+        foreach (var c in texto)
+        {
+            if (!char.IsWhiteSpace(c) && c is not ('-' or '.'))
+            {
+                resultado.Append(char.ToUpperInvariant(c));
+            }
+        }
+
+        return resultado.ToString();
+    }
+
+    private static IEnumerable<DateOnly> FechasEnTexto(string texto)
+    {
+        foreach (Match m in FechaEnTexto().Matches(texto))
+        {
+            if (DateOnly.TryParseExact(m.Value, ["d/M/yyyy", "yyyy-MM-dd"], CultureInfo.InvariantCulture, DateTimeStyles.None, out var fecha))
+            {
+                yield return fecha;
+            }
+        }
+    }
+
     private static JsonObject Definicion(string nombre, string descripcion, JsonObject propiedades) => new()
     {
         ["name"] = nombre,
@@ -231,5 +342,16 @@ public sealed partial class SesionHerramientas(int maxLlamadas, ILogger logger)
     [GeneratedRegex(@"^(?:\d{8}[A-Z]|[XYZ]\d{7}[A-Z]|[ABCDEFGHJNPQRSUVW]\d{7}[0-9A-J])$", RegexOptions.CultureInvariant)]
     private static partial Regex FormatoNif();
 
+    [GeneratedRegex(@"\b(?:\d{1,2}/\d{1,2}/\d{4}|\d{4}-\d{2}-\d{2})\b", RegexOptions.CultureInvariant)]
+    private static partial Regex FechaEnTexto();
+
     private sealed class ArgumentoNoValidoException(string mensaje) : Exception(mensaje);
+}
+
+/// <summary>Datos personales fuera de los logs y de los mensajes que se enseñan.</summary>
+public static class Privacidad
+{
+    /// <summary>Deja ver los cinco primeros caracteres: «B00000000» → «B0000****».</summary>
+    public static string EnmascararNif(string nif)
+        => string.IsNullOrEmpty(nif) ? "" : nif.Length <= 5 ? new string('*', nif.Length) : nif[..5] + new string('*', nif.Length - 5);
 }

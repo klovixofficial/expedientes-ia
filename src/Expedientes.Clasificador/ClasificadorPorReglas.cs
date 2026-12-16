@@ -33,31 +33,33 @@ public sealed partial class ClasificadorPorReglas(ILogger<ClasificadorPorReglas>
 
     public string Nombre => "reglas";
 
-    public Task<ResultadoClasificacion> ClasificarAsync(string nombreFichero, string texto, CancellationToken ct)
-        => Task.FromResult(Clasificar(nombreFichero, texto, logger));
+    public Task<ResultadoClasificacion> ClasificarAsync(DocumentoAClasificar documento, CancellationToken ct)
+        => Task.FromResult(Clasificar(documento, logger));
+
+    /// <summary>Atajo para pruebas: documento recibido en una fecha fija.</summary>
+    public static ResultadoClasificacion Clasificar(string nombreFichero, string texto)
+        => Clasificar(new DocumentoAClasificar(nombreFichero, texto, new DateOnly(2026, 12, 16)));
 
     /// <summary>Clasificación determinista: misma entrada, misma salida (herramientas incluidas).</summary>
-    public static ResultadoClasificacion Clasificar(string nombreFichero, string texto, ILogger? logger = null)
+    public static ResultadoClasificacion Clasificar(DocumentoAClasificar documento, ILogger? logger = null)
     {
-        var resultado = ClasificarSinHerramientas(nombreFichero, texto);
-        var sesion = new SesionHerramientas(maxLlamadas: 5, logger ?? Microsoft.Extensions.Logging.Abstractions.NullLogger.Instance);
-        UsarHerramientas(sesion, resultado, Normalizar(texto));
-        return resultado.Con(sesion);
+        ArgumentNullException.ThrowIfNull(documento);
+        var resultado = ClasificarSinHerramientas(documento.NombreFichero, documento.Texto);
+        var sesion = new SesionHerramientas(documento, maxLlamadas: 5, logger ?? Microsoft.Extensions.Logging.Abstractions.NullLogger.Instance);
+        UsarHerramientas(sesion, resultado, Normalizar(documento.Texto));
+        return sesion.Cerrar(resultado);
     }
 
     /// <summary>
     /// Las decisiones que en el agente toma el modelo, aquí con reglas fijas: si hay NIF, se busca
-    /// el cliente (y si no está, se pide revisión); si es una notificación con fecha, se pide el plazo.
+    /// el cliente; si es una notificación con fecha, se pide el plazo. Las revisiones forzadas
+    /// (ningún cliente, varios, plazo incoherente) las decide <see cref="SesionHerramientas.Cerrar"/>, igual que con el agente.
     /// </summary>
     private static void UsarHerramientas(SesionHerramientas sesion, ResultadoClasificacion resultado, string normalizado)
     {
         if (resultado.Campos.Nif is { } nif)
         {
             sesion.Ejecutar(SesionHerramientas.BuscarCliente, new { nif });
-            if (sesion.Cliente is null)
-            {
-                sesion.Ejecutar(SesionHerramientas.PedirRevision, new { motivo = $"El NIF {nif} no figura en el catálogo de clientes." });
-            }
         }
 
         if (resultado.Categoria is CategoriaDocumento.NotificacionHacienda or CategoriaDocumento.NotificacionSeguridadSocial

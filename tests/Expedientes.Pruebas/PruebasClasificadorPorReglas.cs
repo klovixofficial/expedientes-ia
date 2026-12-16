@@ -134,7 +134,7 @@ public sealed class PruebasClasificadorPorReglas
 
         Assert.Equal(new ClienteAsesoria("C-001", "Empresa Ficticia de Ejemplo S.L.", "B00000000"), resultado.Cliente);
         Assert.Equal(SesionHerramientas.BuscarCliente, Assert.Single(resultado.Traza!).Herramienta);
-        Assert.Null(resultado.RevisionSolicitada);
+        Assert.Empty(resultado.MotivosRevision!);
     }
 
     [Fact]
@@ -154,7 +154,7 @@ public sealed class PruebasClasificadorPorReglas
         var resultado = ClasificadorPorReglas.Clasificar("f.txt", Ejemplos.FacturaClara.Replace("B00000000", "A00000000", StringComparison.Ordinal));
 
         Assert.Null(resultado.Cliente);
-        Assert.Contains("A00000000", resultado.RevisionSolicitada, StringComparison.Ordinal);
-        Assert.Equal([SesionHerramientas.BuscarCliente, SesionHerramientas.PedirRevision], resultado.Traza!.Select(p => p.Herramienta));
+        Assert.Contains(resultado.MotivosRevision!, m => m.Contains("A0000**** no figura", StringComparison.Ordinal));
+        Assert.Equal(SesionHerramientas.BuscarCliente, Assert.Single(resultado.Traza!).Herramienta);
     }
 }

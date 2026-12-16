@@ -233,7 +233,7 @@ public sealed class ClasificadorBloqueado : IClasificadorDocumentos
 {
     public string Nombre => "bloqueado";
 
-    public async Task<ResultadoClasificacion> ClasificarAsync(string nombreFichero, string texto, CancellationToken ct)
+    public async Task<ResultadoClasificacion> ClasificarAsync(DocumentoAClasificar documento, CancellationToken ct)
     {
         await Task.Delay(Timeout.Infinite, ct);
         throw new InvalidOperationException("Inalcanzable");
@@ -249,7 +249,7 @@ public sealed class ClasificadorQueSiempreFalla : IClasificadorDocumentos
 
     public string Nombre => "siempre-falla";
 
-    public Task<ResultadoClasificacion> ClasificarAsync(string nombreFichero, string texto, CancellationToken ct)
+    public Task<ResultadoClasificacion> ClasificarAsync(DocumentoAClasificar documento, CancellationToken ct)
     {
         Interlocked.Increment(ref _llamadas);
         throw new ErrorClasificacionException("Fallo simulado del proveedor de IA", reintentable: true);
