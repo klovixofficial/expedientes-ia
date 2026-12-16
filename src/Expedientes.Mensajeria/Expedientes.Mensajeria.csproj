@@ -1,0 +1,16 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!--
+    Biblioteca compartida de mensajería: cliente del buzón, consumidor con reintentos e
+    idempotencia, bandeja de salida y convenciones de hospedaje. Solo usa el marco compartido
+    de ASP.NET Core (hosting, logging, HttpClientFactory): ningún paquete NuGet.
+  -->
+  <ItemGroup>
+    <FrameworkReference Include="Microsoft.AspNetCore.App" />
+  </ItemGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\Expedientes.Contratos\Expedientes.Contratos.csproj" />
+  </ItemGroup>
+  <ItemGroup>
+    <InternalsVisibleTo Include="Expedientes.Pruebas" />
+  </ItemGroup>
+</Project>
