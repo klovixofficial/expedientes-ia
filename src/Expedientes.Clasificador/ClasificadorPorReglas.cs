@@ -6,15 +6,17 @@ using Expedientes.Contratos;
 namespace Expedientes.Clasificador;
 
 /// <summary>
-/// Clasificador determinista y sin red: cuenta indicios por categoría y extrae campos con
-/// expresiones regulares. Es el que se usa sin clave de API y en las pruebas.
+/// Clasificador determinista y sin red: cuenta indicios por categoría, extrae campos con
+/// expresiones regulares y usa las MISMAS herramientas que el agente (catálogo de clientes,
+/// calendario de plazos, revisión humana), con reglas fijas en vez de un modelo.
+/// Es el que se usa sin clave de API y en las pruebas.
 /// </summary>
 /// <remarks>
 /// La confianza combina dos cosas: cuánto domina la categoría ganadora sobre la segunda y
 /// cuántos indicios tiene (tres o más cuentan como «suficientes»). Un empate o un único indicio
 /// dan una confianza baja, y eso es lo que manda el documento a revisión humana.
 /// </remarks>
-public sealed partial class ClasificadorPorReglas : IClasificadorDocumentos
+public sealed partial class ClasificadorPorReglas(ILogger<ClasificadorPorReglas>? logger = null) : IClasificadorDocumentos
 {
     private const double ConfianzaSinIndicios = 0.3;
     private const string LetrasDni = "TRWAGMYFPDXBNJZSQVHLCKE";
@@ -32,10 +34,54 @@ public sealed partial class ClasificadorPorReglas : IClasificadorDocumentos
     public string Nombre => "reglas";
 
     public Task<ResultadoClasificacion> ClasificarAsync(string nombreFichero, string texto, CancellationToken ct)
-        => Task.FromResult(Clasificar(nombreFichero, texto));
+        => Task.FromResult(Clasificar(nombreFichero, texto, logger));
 
-    /// <summary>Clasificación pura, sin estado: misma entrada, misma salida.</summary>
-    public static ResultadoClasificacion Clasificar(string nombreFichero, string texto)
+    /// <summary>Clasificación determinista: misma entrada, misma salida (herramientas incluidas).</summary>
+    public static ResultadoClasificacion Clasificar(string nombreFichero, string texto, ILogger? logger = null)
+    {
+        var resultado = ClasificarSinHerramientas(nombreFichero, texto);
+        var sesion = new SesionHerramientas(maxLlamadas: 5, logger ?? Microsoft.Extensions.Logging.Abstractions.NullLogger.Instance);
+        UsarHerramientas(sesion, resultado, Normalizar(texto));
+        return resultado.Con(sesion);
+    }
+
+    /// <summary>
+    /// Las decisiones que en el agente toma el modelo, aquí con reglas fijas: si hay NIF, se busca
+    /// el cliente (y si no está, se pide revisión); si es una notificación con fecha, se pide el plazo.
+    /// </summary>
+    private static void UsarHerramientas(SesionHerramientas sesion, ResultadoClasificacion resultado, string normalizado)
+    {
+        if (resultado.Campos.Nif is { } nif)
+        {
+            sesion.Ejecutar(SesionHerramientas.BuscarCliente, new { nif });
+            if (sesion.Cliente is null)
+            {
+                sesion.Ejecutar(SesionHerramientas.PedirRevision, new { motivo = $"El NIF {nif} no figura en el catálogo de clientes." });
+            }
+        }
+
+        if (resultado.Categoria is CategoriaDocumento.NotificacionHacienda or CategoriaDocumento.NotificacionSeguridadSocial
+            && resultado.Campos.Fecha is { } fecha
+            && Tramite(normalizado) is { } tramite)
+        {
+            sesion.Ejecutar(SesionHerramientas.ConsultarPlazo, new
+            {
+                tramite,
+                fecha_notificacion = fecha.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture),
+            });
+        }
+    }
+
+    /// <summary>El trámite más específico que se reconoce en el texto.</summary>
+    internal static string? Tramite(string normalizado) =>
+        normalizado.Contains("reclamacion de deuda", StringComparison.Ordinal) ? "reclamacion_deuda_tgss"
+        : normalizado.Contains("providencia de apremio", StringComparison.Ordinal) ? "providencia_apremio"
+        : normalizado.Contains("requerimiento", StringComparison.Ordinal) ? "requerimiento_hacienda"
+        : normalizado.Contains("liquidacion provisional", StringComparison.Ordinal) ? "liquidacion_provisional"
+        : normalizado.Contains("modelo 303", StringComparison.Ordinal) ? "modelo_303"
+        : null;
+
+    private static ResultadoClasificacion ClasificarSinHerramientas(string nombreFichero, string texto)
     {
         ArgumentNullException.ThrowIfNull(texto);
         var normalizado = Normalizar($"{nombreFichero}\n{texto}");

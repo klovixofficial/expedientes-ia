@@ -3,7 +3,33 @@ using Expedientes.Contratos;
 namespace Expedientes.Clasificador;
 
 /// <summary>Resultado ya validado de una clasificación.</summary>
-public sealed record ResultadoClasificacion(CategoriaDocumento Categoria, double Confianza, CamposExtraidos Campos, string Motivo);
+/// <param name="Cliente">Lo que encontró la herramienta de catálogo (no lo que diga el modelo).</param>
+/// <param name="FechaLimite">Lo que calculó la herramienta de plazos.</param>
+/// <param name="RevisionSolicitada">Motivo, si se pidió revisión humana con la herramienta.</param>
+/// <param name="Traza">Herramientas usadas, en orden.</param>
+public sealed record ResultadoClasificacion(
+    CategoriaDocumento Categoria,
+    double Confianza,
+    CamposExtraidos Campos,
+    string Motivo,
+    ClienteAsesoria? Cliente = null,
+    DateOnly? FechaLimite = null,
+    string? RevisionSolicitada = null,
+    IReadOnlyList<PasoHerramienta>? Traza = null)
+{
+    /// <summary>Completa el resultado con lo que dejaron las herramientas de la sesión.</summary>
+    public ResultadoClasificacion Con(SesionHerramientas sesion)
+    {
+        ArgumentNullException.ThrowIfNull(sesion);
+        return this with
+        {
+            Cliente = sesion.Cliente,
+            FechaLimite = sesion.FechaLimite,
+            RevisionSolicitada = sesion.RevisionSolicitada,
+            Traza = [.. sesion.Traza],
+        };
+    }
+}
 
 /// <summary>
 /// Clasifica un documento. La IA vive detrás de esta interfaz: el resto del sistema no sabe

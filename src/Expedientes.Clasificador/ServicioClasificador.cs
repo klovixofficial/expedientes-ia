@@ -7,7 +7,8 @@ namespace Expedientes.Clasificador;
 
 /// <summary>
 /// Consume <c>documentos.recibidos</c>, clasifica cada documento y publica el resultado.
-/// Usa Claude solo si existe <c>ANTHROPIC_API_KEY</c>; si no, el clasificador por reglas.
+/// Usa el agente con Claude solo si existe <c>ANTHROPIC_API_KEY</c>; si no, el clasificador por reglas
+/// (que usa las mismas herramientas, sin modelo).
 /// </summary>
 public static class ServicioClasificador
 {
@@ -51,12 +52,12 @@ public static class ServicioClasificador
 
         builder.Services.AddOptions<OpcionesClaude>().BindConfiguration(OpcionesClaude.Seccion);
         // Sin tiempo máximo en el HttpClient: lo controla el clasificador en cada llamada.
-        builder.Services.AddHttpClient(ClasificadorClaude.NombreCliente, c => c.Timeout = Timeout.InfiniteTimeSpan);
-        builder.Services.TryAddSingleton<IClasificadorDocumentos>(sp => new ClasificadorClaude(
+        builder.Services.AddHttpClient(AgenteClaude.NombreCliente, c => c.Timeout = Timeout.InfiniteTimeSpan);
+        builder.Services.TryAddSingleton<IClasificadorDocumentos>(sp => new AgenteClaude(
             sp.GetRequiredService<IHttpClientFactory>(),
             clave,
             sp.GetRequiredService<IOptions<OpcionesClaude>>().Value,
             sp.GetRequiredService<TimeProvider>(),
-            sp.GetRequiredService<ILogger<ClasificadorClaude>>()));
+            sp.GetRequiredService<ILogger<AgenteClaude>>()));
     }
 }

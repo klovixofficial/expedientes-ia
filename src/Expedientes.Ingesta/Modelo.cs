@@ -23,7 +23,10 @@ public sealed record RegistroDocumento(
     CategoriaDocumento? Categoria = null,
     double? Confianza = null,
     CamposExtraidos? Campos = null,
-    string? Motivo = null);
+    string? Motivo = null,
+    ClienteAsesoria? Cliente = null,
+    DateOnly? FechaLimite = null,
+    IReadOnlyList<PasoHerramienta>? Traza = null);
 
 /// <summary>Estado completo del servicio. Se persiste junto a su bandeja de salida.</summary>
 public sealed class EstadoIngesta
@@ -47,12 +50,16 @@ public sealed record VistaDocumento(
     double? Confianza,
     CamposExtraidos? Campos,
     string? Motivo,
+    ClienteAsesoria? Cliente,
+    DateOnly? FechaLimite,
+    IReadOnlyList<PasoHerramienta>? Traza,
     Guid CorrelacionId,
     DateTimeOffset RecibidoUtc,
     DateTimeOffset ActualizadoUtc)
 {
     public static VistaDocumento Desde(RegistroDocumento r) => new(
-        r.Id, r.NombreFichero, r.Estado, r.Categoria, r.Confianza, r.Campos, r.Motivo, r.CorrelacionId, r.RecibidoUtc, r.ActualizadoUtc);
+        r.Id, r.NombreFichero, r.Estado, r.Categoria, r.Confianza, r.Campos, r.Motivo, r.Cliente, r.FechaLimite, r.Traza,
+        r.CorrelacionId, r.RecibidoUtc, r.ActualizadoUtc);
 }
 
 /// <summary>Límites de entrada (sección <c>Ingesta</c>).</summary>

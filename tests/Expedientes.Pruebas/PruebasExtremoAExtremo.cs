@@ -1,6 +1,7 @@
 using System.Net;
 using System.Net.Http.Json;
 using Expedientes.Avisos;
+using Expedientes.Clasificador;
 using Expedientes.Contratos;
 using Expedientes.Ingesta;
 using Expedientes.Pruebas.Infraestructura;
@@ -24,6 +25,8 @@ public sealed class PruebasExtremoAExtremo
         Assert.Equal($"/documentos/{alta.Id}", ubicacion.OriginalString);
         Assert.Equal(CategoriaDocumento.Factura, documento.Categoria);
         Assert.Equal(1210.00m, documento.Campos?.Importe);
+        Assert.Equal("C-001", documento.Cliente?.Codigo);
+        Assert.Equal(SesionHerramientas.BuscarCliente, Assert.Single(documento.Traza!).Herramienta);
         Assert.Equal(alta.CorrelacionId, documento.CorrelacionId);
     }
 

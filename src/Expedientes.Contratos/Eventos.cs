@@ -18,6 +18,13 @@ public sealed record CamposExtraidos(string? Nif, decimal? Importe, DateOnly? Fe
     public static CamposExtraidos Vacios { get; } = new(null, null, null, null);
 }
 
+/// <summary>Cliente de la asesoría (catálogo ficticio de la muestra).</summary>
+public sealed record ClienteAsesoria(string Codigo, string Nombre, string Nif);
+
+/// <summary>Un paso del agente: qué herramienta pidió, con qué argumentos y qué obtuvo.</summary>
+/// <param name="Rechazada">Verdadero si no se ejecutó (herramienta fuera de la lista o argumentos no válidos).</param>
+public sealed record PasoHerramienta(int Orden, string Herramienta, string Argumentos, string Resultado, bool Rechazada);
+
 /// <summary>Un documento ha entrado por la API de ingesta y espera clasificación.</summary>
 public sealed record DocumentoRecibido(Guid DocumentoId, string NombreFichero, string Texto) : IEvento
 {
@@ -28,6 +35,10 @@ public sealed record DocumentoRecibido(Guid DocumentoId, string NombreFichero, s
 /// <summary>Resultado de la clasificación de un documento.</summary>
 /// <param name="RequiereRevisionHumana">Verdadero si la confianza quedó por debajo del umbral configurado.</param>
 /// <param name="Clasificador">Qué implementación clasificó (reglas o IA), para auditar.</param>
+/// <param name="Cliente">Cliente encontrado por la herramienta de catálogo, si lo hay.</param>
+/// <param name="FechaLimite">Fecha límite de respuesta según el calendario fiscal, si aplica.</param>
+/// <param name="Traza">Herramientas usadas, en orden. Los tres últimos campos son opcionales:
+/// añadirlos no rompe a quien lee la v1, así que la versión no cambia.</param>
 public sealed record DocumentoClasificado(
     Guid DocumentoId,
     CategoriaDocumento Categoria,
@@ -35,7 +46,10 @@ public sealed record DocumentoClasificado(
     CamposExtraidos Campos,
     string Motivo,
     bool RequiereRevisionHumana,
-    string Clasificador) : IEvento
+    string Clasificador,
+    ClienteAsesoria? Cliente = null,
+    DateOnly? FechaLimite = null,
+    IReadOnlyList<PasoHerramienta>? Traza = null) : IEvento
 {
     public static string TipoEvento => "DocumentoClasificado";
     public static int VersionEvento => 1;

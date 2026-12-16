@@ -43,15 +43,22 @@ public sealed class ManejadorDocumentoRecibido(
         }
 
         var umbral = opciones.Value.UmbralConfianza;
-        var requiereRevision = resultado.Confianza < umbral;
+        // A revisión si la confianza no llega al umbral o si el agente lo pidió con su herramienta.
+        var requiereRevision = resultado.Confianza < umbral || resultado.RevisionSolicitada is not null;
+        var motivo = resultado.RevisionSolicitada is { } pedida
+            ? $"{resultado.Motivo} Revisión solicitada: {pedida}"
+            : resultado.Motivo;
         var clasificado = new DocumentoClasificado(
             evento.DocumentoId,
             resultado.Categoria,
             resultado.Confianza,
             resultado.Campos,
-            resultado.Motivo,
+            motivo,
             requiereRevision,
-            clasificador.Nombre);
+            clasificador.Nombre,
+            resultado.Cliente,
+            resultado.FechaLimite,
+            resultado.Traza ?? []);
 
         var sobre = SobreEvento.Crear(
             IdClasificado(contexto.Sobre),
@@ -62,8 +69,9 @@ public sealed class ManejadorDocumentoRecibido(
         await publicador.PublicarAsync(Temas.DocumentosClasificados, sobre, ct);
 
         logger.LogInformation(
-            "Documento {DocumentoId} clasificado como {Categoria} con confianza {Confianza:0.00} (umbral {Umbral:0.00}); revisión humana: {RequiereRevision}",
-            evento.DocumentoId, resultado.Categoria, resultado.Confianza, umbral, requiereRevision);
+            "Documento {DocumentoId} clasificado como {Categoria} con confianza {Confianza:0.00} (umbral {Umbral:0.00}); cliente {Cliente}, fecha límite {FechaLimite}, {Herramientas} herramientas; revisión humana: {RequiereRevision}",
+            evento.DocumentoId, resultado.Categoria, resultado.Confianza, umbral, resultado.Cliente?.Codigo, resultado.FechaLimite,
+            resultado.Traza?.Count ?? 0, requiereRevision);
     }
 
     /// <summary>

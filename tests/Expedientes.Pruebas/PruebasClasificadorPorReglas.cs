@@ -38,6 +38,7 @@ public static class Ejemplos
         Reclamación de deuda por cotización del mes de octubre.
         De no abonarse, se dictará providencia de apremio.
         Importe pendiente: 845,30 €
+        Fecha de notificación: 02/12/2026
         """;
 
     public const string ContratoClaro = """
@@ -95,6 +96,7 @@ public sealed class PruebasClasificadorPorReglas
         var campos = ClasificadorPorReglas.Clasificar("f.txt", Ejemplos.FacturaClara).Campos;
 
         Assert.Equal(new CamposExtraidos("B00000000", 1210.00m, new DateOnly(2026, 11, 15), null), campos);
+        Assert.Equal(new DateOnly(2026, 12, 2), ClasificadorPorReglas.Clasificar("s.txt", Ejemplos.SeguridadSocialClara).Campos.Fecha);
     }
 
     [Fact]
@@ -122,6 +124,37 @@ public sealed class PruebasClasificadorPorReglas
     [Fact]
     public void Es_determinista()
         => Assert.Equal(
-            ClasificadorPorReglas.Clasificar("a.txt", Ejemplos.Ambiguo),
-            ClasificadorPorReglas.Clasificar("a.txt", Ejemplos.Ambiguo));
+            System.Text.Json.JsonSerializer.Serialize(ClasificadorPorReglas.Clasificar("a.txt", Ejemplos.FacturaClara)),
+            System.Text.Json.JsonSerializer.Serialize(ClasificadorPorReglas.Clasificar("a.txt", Ejemplos.FacturaClara)));
+
+    [Fact]
+    public void Usa_la_herramienta_de_catalogo_para_el_cliente()
+    {
+        var resultado = ClasificadorPorReglas.Clasificar("f.txt", Ejemplos.FacturaClara);
+
+        Assert.Equal(new ClienteAsesoria("C-001", "Empresa Ficticia de Ejemplo S.L.", "B00000000"), resultado.Cliente);
+        Assert.Equal(SesionHerramientas.BuscarCliente, Assert.Single(resultado.Traza!).Herramienta);
+        Assert.Null(resultado.RevisionSolicitada);
+    }
+
+    [Fact]
+    public void Usa_la_herramienta_de_plazos_en_las_notificaciones_con_fecha()
+    {
+        var seguridadSocial = ClasificadorPorReglas.Clasificar("s.txt", Ejemplos.SeguridadSocialClara);
+        var hacienda = ClasificadorPorReglas.Clasificar("h.txt", Ejemplos.HaciendaClara);
+
+        Assert.Equal(new DateOnly(2027, 1, 1), seguridadSocial.FechaLimite);
+        Assert.Equal(new DateOnly(2026, 12, 12), hacienda.FechaLimite);
+        Assert.Contains(hacienda.Traza!, p => p.Herramienta == SesionHerramientas.ConsultarPlazo && p.Argumentos.Contains("requerimiento_hacienda", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void Si_el_NIF_no_esta_en_el_catalogo_pide_revision_humana()
+    {
+        var resultado = ClasificadorPorReglas.Clasificar("f.txt", Ejemplos.FacturaClara.Replace("B00000000", "A00000000", StringComparison.Ordinal));
+
+        Assert.Null(resultado.Cliente);
+        Assert.Contains("A00000000", resultado.RevisionSolicitada, StringComparison.Ordinal);
+        Assert.Equal([SesionHerramientas.BuscarCliente, SesionHerramientas.PedirRevision], resultado.Traza!.Select(p => p.Herramienta));
+    }
 }

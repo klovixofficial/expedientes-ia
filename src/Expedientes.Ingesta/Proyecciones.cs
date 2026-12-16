@@ -22,6 +22,9 @@ public sealed class ProyeccionClasificados(
             Confianza = evento.Confianza,
             Campos = evento.Campos,
             Motivo = evento.Motivo,
+            Cliente = evento.Cliente,
+            FechaLimite = evento.FechaLimite,
+            Traza = evento.Traza,
             ActualizadoUtc = reloj.GetUtcNow(),
         });
     }
