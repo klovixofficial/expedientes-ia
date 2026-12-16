@@ -388,4 +388,8 @@ documento son las que se tomaron; las pruebas son la evidencia de que se cumplen
 
 ## Licencia
 
-[MIT](LICENSE).
+© 2026 José María. Todos los derechos reservados.
+
+El código se publica para que pueda leerse y evaluarse como muestra de trabajo. No se concede
+licencia para copiarlo, modificarlo, redistribuirlo ni usarlo en otros proyectos sin permiso
+expreso del autor.
