@@ -1,0 +1,41 @@
+using Expedientes.Contratos;
+using Expedientes.Mensajeria;
+
+namespace Expedientes.Avisos;
+
+/// <summary>Avisa de los documentos clasificados que requieren revisión humana; los demás se ignoran.</summary>
+public sealed class AvisoRevisionHumana(RegistroAvisos registro, TimeProvider reloj) : IManejadorEvento<DocumentoClasificado>
+{
+    public Task ManejarAsync(DocumentoClasificado evento, ContextoEvento contexto, CancellationToken ct)
+    {
+        if (!evento.RequiereRevisionHumana)
+        {
+            return Task.CompletedTask;
+        }
+
+        return registro.RegistrarAsync(new Aviso(
+            IdDeterminista.Desde(contexto.Sobre.Id, "aviso"),
+            TipoAviso.RevisionHumana,
+            evento.DocumentoId,
+            contexto.Sobre.CorrelacionId,
+            $"Confianza {evento.Confianza:0.00} por debajo del umbral. {evento.Motivo}",
+            evento.Categoria,
+            evento.Confianza,
+            reloj.GetUtcNow()), ct);
+    }
+}
+
+/// <summary>Avisa de cada documento cuya clasificación se dio por perdida.</summary>
+public sealed class AvisoClasificacionFallida(RegistroAvisos registro, TimeProvider reloj) : IManejadorEvento<ClasificacionFallida>
+{
+    public Task ManejarAsync(ClasificacionFallida evento, ContextoEvento contexto, CancellationToken ct)
+        => registro.RegistrarAsync(new Aviso(
+            IdDeterminista.Desde(contexto.Sobre.Id, "aviso"),
+            TipoAviso.ClasificacionFallida,
+            evento.DocumentoId,
+            contexto.Sobre.CorrelacionId,
+            $"Clasificación fallida tras {evento.Intentos} intentos: {evento.Motivo}",
+            null,
+            null,
+            reloj.GetUtcNow()), ct);
+}
