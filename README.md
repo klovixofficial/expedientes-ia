@@ -87,6 +87,7 @@ Registros cortos (contexto, decisión, alternativas y consecuencias) en [docs/de
 > de un sistema distribuido con IA: entrega fiable de eventos, idempotencia, fallos parciales,
 > un agente con uso de herramientas acotado, validación de lo que devuelve un modelo y defensa
 > contra la inyección de prompts. Todos los datos de ejemplo (clientes, NIF, plazos) son ficticios.
+
 ## Qué hace
 
 Una asesoría recibe documentos (facturas, nóminas, notificaciones de Hacienda o de la Seguridad
@@ -120,8 +121,8 @@ El `CorrelacionId` nace en la petición HTTP (o se toma de la cabecera `X-Correl
 en el ámbito de log de **cada línea que trata una petición o un evento** en los cuatro procesos
 (ingesta, repetidor, buzón, consumidores, herramientas del agente). Los errores de un lote entero
 del consumidor, que no pertenecen a un documento, llevan en su lugar el consumidor, el tema y el offset.
-En los niveles Information y superiores no se escriben NIF, nombres ni nombres de fichero: el detalle
-de las herramientas va en Debug, y los NIF que aparecen en motivos van enmascarados (`B0000****`).
+En los niveles `Information` y superiores no se escriben NIF, nombres ni nombres de fichero: el detalle
+de las herramientas va en `Debug`, y los NIF que aparecen en motivos van enmascarados (`B0000****`).
 
 ## El agente
 
@@ -138,7 +139,7 @@ de las herramientas va en Debug, y los NIF que aparecen en motivos van enmascara
 - **Límites.** Un nombre fuera de la lista o unos argumentos que no cumplen el esquema se rechazan
   sin ejecutar nada (las definiciones van con `strict: true`, y aun así se validan aquí). Hay tope de
   vueltas y de llamadas a herramientas: al pasarlos, fallo controlado y no reintentable.
-- **Lo que se garantiza en código** (no en el prompt):
+- **Lo que se garantiza en el código** (no en las instrucciones al modelo):
   - `buscar_cliente_por_nif` solo acepta un NIF que aparece en el texto del documento (comparado sin
     espacios, guiones ni puntos y en mayúsculas). Un NIF inventado o inyectado se rechaza y queda en la traza.
   - `consultar_plazo` solo acepta la fecha de recepción o una fecha que aparece en el documento, y el
@@ -148,13 +149,13 @@ de las herramientas va en Debug, y los NIF que aparecen en motivos van enmascara
   - El cliente y la fecha límite del evento `DocumentoClasificado` salen de esas ejecuciones, nunca del
     texto final del modelo. El evento lleva además la traza de herramientas y el motivo verdadero de
     la revisión (umbral, petición del agente, cliente no encontrado…), que es el que ve la persona.
-- **Lo que NO se garantiza:** que la categoría o los campos extraídos sean correctos; eso lo da la
-  validación, el umbral y la revisión humana, no las herramientas.
+- **Lo que NO se garantiza:** que la categoría o los campos extraídos sean correctos; eso lo cubren
+  la validación, el umbral y la revisión humana, no las herramientas.
 - **Salida estructurada, herramientas estrictas y razonamiento en la misma llamada.** La guía de la API
   de Claude que se consultó documenta la salida estructurada (`output_config.format`) y las
   herramientas estrictas (`strict: true`) como dos funciones del mismo punto de acceso, que la salida
   estructurada funciona con razonamiento extendido, y que en Sonnet 5.5 no se puede forzar una
-  herramienta (se usa `tool_choice: auto`, el valor por defecto). No encontré una frase que diga
+  herramienta (se usa `tool_choice: auto`, el valor por defecto). No se encontró una frase que diga
   expresamente que las tres cosas van juntas, y no se ha comprobado contra la API real (las pruebas
   no la llaman): es lo primero que miraría al activarla.
 - **Validación.** La respuesta final se pide con `output_config.format` (`json_schema`) y
@@ -162,8 +163,8 @@ de las herramientas va en Debug, y los NIF que aparecen en motivos van enmascara
   (algo que el esquema no puede expresar), campos con su tipo, sin claves de más. Se lee el primer
   bloque de texto, no `content[0]`, porque el razonamiento puede llegar antes.
 - **Sin clave**, `ClasificadorPorReglas` hace el mismo recorrido sin modelo: reglas fijas deciden
-  qué herramientas llamar (si hay NIF, busca el cliente y, si no está, pide revisión; si es una
-  notificación con fecha, consulta el plazo).
+  qué herramientas llamar (si hay NIF, busca el cliente; si es una notificación con fecha,
+  consulta el plazo) y el cierre de la sesión aplica las mismas revisiones forzadas.
 
 ## Decisiones de diseño y por qué
 
@@ -320,7 +321,7 @@ dotnet test
 ```
 
 Solo usa `xunit`; los dobles (broker en memoria, `HttpMessageHandler` falso que hace de API,
-reloj sin esperas, logger que captura) están escritos a mano en `tests/Expedientes.Pruebas/Infraestructura`.
+reloj sin esperas, un `ILogger` que guarda lo que se escribe) están escritos a mano en `tests/Expedientes.Pruebas/Infraestructura`.
 Ninguna prueba llama a la API real: la configuración de prueba vacía `ANTHROPIC_API_KEY` siempre.
 
 | Área | Qué se comprueba |
@@ -362,3 +363,7 @@ los escribió Claude Code siguiendo ese encargo. El flujo de trabajo es construi
 revisión independiente que intenta romperlo y comprobarlo en real (pruebas automáticas y la demo
 contra los procesos levantados) antes de darlo por bueno. Las decisiones de diseño de este
 documento son las que se tomaron; las pruebas son la evidencia de que se cumplen.
+
+## Licencia
+
+[MIT](LICENSE).
