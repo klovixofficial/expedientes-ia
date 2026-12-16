@@ -52,7 +52,7 @@ public static class ServicioIngesta
         contexto.Response.Headers[CabeceraCorrelacion] = correlacion.ToString();
 
         var logger = contexto.RequestServices.GetRequiredService<ILoggerFactory>().CreateLogger(typeof(ServicioIngesta));
-        using (logger.BeginScope(new Dictionary<string, object> { ["CorrelacionId"] = correlacion }))
+        using (logger.BeginScope("CorrelacionId={CorrelacionId}", correlacion))
         {
             await siguiente(contexto);
         }

@@ -118,13 +118,11 @@ public sealed class ConsumidorEventos<T> : BackgroundService where T : IEvento
     private async Task ProcesarAsync(EventoConOffset entrada, CancellationToken ct)
     {
         var sobre = entrada.Evento;
-        using var ambito = _logger.BeginScope(new Dictionary<string, object>
-        {
-            ["CorrelacionId"] = sobre.CorrelacionId,
-            ["EventoId"] = sobre.Id,
-            ["Tema"] = _tema,
-            ["Offset"] = entrada.Offset,
-        });
+        // Ámbito con plantilla: el proveedor de consola lo imprime legible y uno estructurado
+        // (JSON, OpenTelemetry) recibe cada valor como propiedad aparte.
+        using var ambito = _logger.BeginScope(
+            "CorrelacionId={CorrelacionId} EventoId={EventoId} Tema={Tema} Offset={Offset}",
+            sobre.CorrelacionId, sobre.Id, _tema, entrada.Offset);
 
         if (_almacen.YaProcesado(sobre.Id))
         {

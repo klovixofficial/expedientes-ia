@@ -59,14 +59,16 @@ public sealed partial class ClasificadorPorReglas : IClasificadorDocumentos
         var cobertura = Math.Min(1.0, mejor / 3.0);
         var confianza = Math.Round(ConfianzaSinIndicios + (0.65 * dominancia * cobertura), 2);
 
-        var motivo = $"Reglas: {aciertos.Length} indicios de {categoria} ({string.Join(", ", aciertos)})";
+        var motivo = $"Reglas: {Indicios(aciertos.Length)} de {categoria} ({string.Join(", ", aciertos)})";
         if (rival > 0)
         {
-            motivo += $"; también {segunda.Aciertos.Length} de {segunda.Categoria} ({string.Join(", ", segunda.Aciertos)})";
+            motivo += $"; también {Indicios(segunda.Aciertos.Length)} de {segunda.Categoria} ({string.Join(", ", segunda.Aciertos)})";
         }
 
         return new ResultadoClasificacion(categoria, confianza, campos, motivo + ".");
     }
+
+    private static string Indicios(int cantidad) => cantidad == 1 ? "1 indicio" : $"{cantidad} indicios";
 
     /// <summary>Minúsculas y sin tildes, para comparar sin depender de cómo se escribió.</summary>
     internal static string Normalizar(string texto)
