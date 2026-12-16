@@ -22,8 +22,11 @@ public sealed class BuzonEnMemoria : IPublicadorEventos, ILectorEventos
     /// <summary>Como el buzón real: un Id repetido no se añade.</summary>
     public bool Idempotente { get; init; }
 
-    /// <summary>Guarda el evento pero «pierde» la respuesta: el publicador cree que falló.</summary>
-    public volatile bool PerderRespuestas;
+    /// <summary>
+    /// En este tema, guarda el evento (o lo reconoce como duplicado) pero «pierde» la respuesta:
+    /// el publicador cree que falló SIEMPRE, también en los reintentos.
+    /// </summary>
+    public volatile string? PerderRespuestasEn;
 
     public int IntentosFallidos => Volatile.Read(ref _intentosFallidos);
 
@@ -51,18 +54,22 @@ public sealed class BuzonEnMemoria : IPublicadorEventos, ILectorEventos
             }
 
             var existente = lista.FindIndex(s => s.Id == sobre.Id);
-            if (Idempotente && existente >= 0)
+            var duplicado = Idempotente && existente >= 0;
+            if (!duplicado)
             {
-                return Task.FromResult(new RespuestaPublicacion(existente, Duplicado: true));
+                lista.Add(sobre);
             }
 
-            lista.Add(sobre);
-            if (PerderRespuestas)
+            // Se pierde la respuesta después de guardar o de reconocer el duplicado: así el
+            // reintento tampoco «sale bien» y el consumidor llega de verdad al desvío a fallidos.
+            if (PerderRespuestasEn == tema)
             {
                 throw new HttpRequestException("Se perdió la respuesta del buzón (simulado).");
             }
 
-            return Task.FromResult(new RespuestaPublicacion(lista.Count - 1, Duplicado: false));
+            return Task.FromResult(duplicado
+                ? new RespuestaPublicacion(existente, Duplicado: true)
+                : new RespuestaPublicacion(lista.Count - 1, Duplicado: false));
         }
     }
 

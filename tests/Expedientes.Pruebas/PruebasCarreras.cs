@@ -58,15 +58,16 @@ public sealed class PruebasCarreras : IDisposable
         var sobre = SobreEvento.Crear(new DocumentoRecibido(Guid.NewGuid(), "factura.txt", Ejemplos.FacturaClara),
             Guid.NewGuid(), null, TimeProvider.System);
         await buzon.PublicarAsync(Temas.DocumentosRecibidos, sobre, CancellationToken.None);
-        buzon.PerderRespuestas = true;
+        buzon.PerderRespuestasEn = Temas.DocumentosClasificados;
 
         var manejador = new ManejadorDocumentoRecibido(
             new ClasificadorPorReglas(), buzon, buzon, Options.Create(new OpcionesClasificador()), TimeProvider.System,
             NullLogger<ManejadorDocumentoRecibido>.Instance);
+        var registro = new RegistroDePrueba<ConsumidorEventos<DocumentoRecibido>>();
         var consumidor = new ConsumidorEventos<DocumentoRecibido>(
             Temas.DocumentosRecibidos, "carrera", _carpeta.Sub("estado"), manejador, buzon, buzon,
             new OpcionesConsumidor { MaxIntentos = 3, EsperaBase = TimeSpan.FromMilliseconds(2), EsperaMaxima = TimeSpan.FromMilliseconds(5), IntervaloSondeo = TimeSpan.FromMilliseconds(20) },
-            TimeProvider.System, NullLogger<ConsumidorEventos<DocumentoRecibido>>.Instance);
+            TimeProvider.System, registro);
 
         await consumidor.StartAsync(CancellationToken.None);
         await Esperar.HastaQueAsync(async () =>
@@ -84,5 +85,8 @@ public sealed class PruebasCarreras : IDisposable
 
         Assert.Single(buzon.Eventos(Temas.DocumentosClasificados));
         Assert.Empty(buzon.Eventos(Temas.DocumentosRecibidosFallidos));
+        // Se agotaron los intentos de verdad y la decisión la tomó YaResueltoAsync.
+        Assert.Contains(registro.Entradas, e => e.Mensaje.Contains("se agotan los intentos", StringComparison.Ordinal));
+        Assert.Contains(registro.Entradas, e => e.Mensaje.Contains("ya está publicado", StringComparison.Ordinal));
     }
 }
