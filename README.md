@@ -82,6 +82,8 @@ El `CorrelacionId` nace en la petición HTTP (o se toma de la cabecera `X-Correl
 en el ámbito de log de **cada línea que trata una petición o un evento** en los cuatro procesos
 (ingesta, repetidor, buzón, consumidores, herramientas del agente). Los errores de un lote entero
 del consumidor, que no pertenecen a un documento, llevan en su lugar el consumidor, el tema y el offset.
+En los niveles Information y superiores no se escriben NIF, nombres ni nombres de fichero: el detalle
+de las herramientas va en Debug, y los NIF que aparecen en motivos van enmascarados (`B0000****`).
 
 ## El agente
 
@@ -98,10 +100,26 @@ del consumidor, que no pertenecen a un documento, llevan en su lugar el consumid
 - **Límites.** Un nombre fuera de la lista o unos argumentos que no cumplen el esquema se rechazan
   sin ejecutar nada (las definiciones van con `strict: true`, y aun así se validan aquí). Hay tope de
   vueltas y de llamadas a herramientas: al pasarlos, fallo controlado y no reintentable.
-- **Los datos los pone el código.** El cliente, la fecha límite y la petición de revisión del evento
-  `DocumentoClasificado` salen de lo que ejecutaron las herramientas, no de lo que el modelo diga en
-  su respuesta. El evento lleva además la traza de herramientas usadas, para auditar.
-- **Salida estructurada.** La respuesta final se pide con `output_config.format` (`json_schema`) y
+- **Lo que se garantiza en código** (no en el prompt):
+  - `buscar_cliente_por_nif` solo acepta un NIF que aparece en el texto del documento (comparado sin
+    espacios, guiones ni puntos y en mayúsculas). Un NIF inventado o inyectado se rechaza y queda en la traza.
+  - `consultar_plazo` solo acepta la fecha de recepción o una fecha que aparece en el documento, y el
+    plazo solo se conserva si el trámite es de la categoría final (Hacienda o Seguridad Social).
+  - Al cerrar, el código fuerza la revisión humana si hay varios clientes distintos, si hay un NIF y
+    ningún cliente, si el plazo no encaja con la categoría o si el agente la pidió.
+  - El cliente y la fecha límite del evento `DocumentoClasificado` salen de esas ejecuciones, nunca del
+    texto final del modelo. El evento lleva además la traza de herramientas y el motivo verdadero de
+    la revisión (umbral, petición del agente, cliente no encontrado…), que es el que ve la persona.
+- **Lo que NO se garantiza:** que la categoría o los campos extraídos sean correctos; eso lo da la
+  validación, el umbral y la revisión humana, no las herramientas.
+- **Salida estructurada, herramientas estrictas y razonamiento en la misma llamada.** La guía de la API
+  de Claude que se consultó documenta la salida estructurada (`output_config.format`) y las
+  herramientas estrictas (`strict: true`) como dos funciones del mismo punto de acceso, que la salida
+  estructurada funciona con razonamiento extendido, y que en Sonnet 5.5 no se puede forzar una
+  herramienta (se usa `tool_choice: auto`, el valor por defecto). No encontré una frase que diga
+  expresamente que las tres cosas van juntas, y no se ha comprobado contra la API real (las pruebas
+  no la llaman): es lo primero que miraría al activarla.
+- **Validación.** La respuesta final se pide con `output_config.format` (`json_schema`) y
   se vuelve a validar de forma estricta: categoría de una lista cerrada, confianza entre 0 y 1
   (algo que el esquema no puede expresar), campos con su tipo, sin claves de más. Se lee el primer
   bloque de texto, no `content[0]`, porque el razonamiento puede llegar antes.
@@ -127,8 +145,9 @@ un evento puede llegar repetido y se protege en el consumidor:
 - **Escritura atómica** (temporal, forzado a disco y renombrado; o queda la versión nueva entera o
   la anterior): el offset de cada consumidor, la instantánea compactada de sus Ids y el
   `estado.json` de la ingesta (estado + bandeja de salida).
-- **Solo añadir con recorte** (una línea por registro con `Flush(true)`; si el proceso muere a mitad,
-  la última línea queda cortada y al abrir se recorta y se avisa en el log): los temas del buzón,
+- **Solo añadir con recorte** (una línea por registro con `Flush(true)`; si la escritura falla, se
+  deshace lo escrito a medias; si el proceso muere a mitad, la última línea queda cortada y al abrir
+  se recorta y se avisa en el log; una línea corrupta en medio del registro de Ids se salta con aviso): los temas del buzón,
   `avisos.jsonl` y el registro incremental de Ids procesados. Un registro solo existe si su línea
   terminó entera en disco. En el buzón, una línea rota **seguida de otras** no es un corte sino
   corrupción, y el tema no se abre.
@@ -156,16 +175,23 @@ desalineado con el evento, y el Id determinista hace inofensivos los reintentos.
   mensaje ilegible o un nulo donde el contrato no lo admite— el evento va a `<tema>.fallidos` con el
   motivo, y la cola sigue: un mensaje envenenado no la bloquea.
 - **Presupuesto de tiempo por mensaje** (`Consumidor:PresupuestoPorMensaje`): suma intentos y
-  esperas. Al agotarse, el mensaje va a fallidos; ningún documento puede tener parada la cola
-  indefinidamente.
+  esperas. Al agotarse, el mensaje va a fallidos con el **error real** (el último de la API o del
+  intento anterior), no solo «se acabó el tiempo». El clasificador no arranca si una llamada con
+  todos sus reintentos (tiempo máximo × intentos + esperas) no cabe en ese presupuesto; la
+  conversación entera, con varias vueltas, la corta el presupuesto.
 - **Tipos y versiones.** Si llega un sobre de **otro tipo** al mismo tema, se ignora y queda en el log
   (nivel Information): un tema puede llevar varios tipos. Si llega **el tipo esperado con una versión
   que no se sabe leer**, va a fallidos con el sobre entero y el motivo. Se eligió esto frente a parar
   la cola porque parar dejaría sin procesar todos los documentos por el error de un solo productor,
   mientras que en fallidos el mensaje queda intacto, visible (genera aviso) y se puede reinyectar
   cuando haya un consumidor que entienda esa versión.
-- La ingesta y los avisos consumen la cola de fallidos y aceptan tanto `ClasificacionFallida` como el
-  genérico `MensajeFallido`.
+- **Todas las colas de fallidos tienen quien las lea.** Avisos consume `documentos.recibidos.fallidos`
+  y `documentos.clasificados.fallidos` (lista en `Temas.ColasDeFallidos`) y avisa de cada fallo; la
+  ingesta marca el documento como fallido cuando corresponde (si aún no tiene un estado final). No se
+  avisa del fallo de un documento que ya está clasificado.
+- **Sin colas en cadena.** Si falla el manejo de un evento de una cola de fallidos, no se crea
+  `.fallidos.fallidos`: se deja un error en el log y esa cola se detiene en ese evento, reintentándolo
+  con calma, hasta que alguien lo arregle.
 
 ### Estados finales y carreras
 Los clasificados y los fallidos llegan por temas distintos, sin orden garantizado entre ellos.
@@ -181,8 +207,9 @@ Los reintentos de red de la API (`429` respetando `retry-after`, `5xx`, cortes, 
 hacen en el cliente HTTP del agente, por llamada: repetir una vuelta es barato y repetir la
 conversación entera no. Si se agotan, el error sale como **no reintentable**, para que el consumidor
 no los multiplique. El consumidor sí reintenta lo demás (por ejemplo, una salida del modelo que no
-pasa la validación, que en una conversación nueva puede salir bien). `stop_reason: max_tokens` es
-definitivo: repetir la misma petición daría el mismo corte; si pasa a menudo, se sube `MaxTokens`.
+pasa la validación, que en una conversación nueva puede salir bien). `stop_reason: max_tokens`,
+`model_context_window_exceeded` o cualquier valor que no se conozca son definitivos: repetir la misma
+petición daría lo mismo.
 
 ### Broker propio frente a RabbitMQ o Kafka
 El buzón está escrito a mano a propósito, para mostrar que entiendo el patrón: log de solo añadir
