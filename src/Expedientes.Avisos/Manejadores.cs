@@ -4,12 +4,16 @@ using Expedientes.Mensajeria;
 namespace Expedientes.Avisos;
 
 /// <summary>Avisa de los documentos clasificados que requieren revisión humana; los demás se ignoran.</summary>
-public sealed class AvisoRevisionHumana(RegistroAvisos registro, TimeProvider reloj) : IManejadorEvento<DocumentoClasificado>
+public sealed class AvisoRevisionHumana(
+    RegistroAvisos registro,
+    TimeProvider reloj,
+    ILogger<AvisoRevisionHumana> logger) : IManejadorEvento<DocumentoClasificado>
 {
     public Task ManejarAsync(DocumentoClasificado evento, ContextoEvento contexto, CancellationToken ct)
     {
         if (!evento.RequiereRevisionHumana)
         {
+            logger.LogInformation("Documento {DocumentoId} clasificado sin necesidad de revisión: no hay aviso", evento.DocumentoId);
             return Task.CompletedTask;
         }
 
