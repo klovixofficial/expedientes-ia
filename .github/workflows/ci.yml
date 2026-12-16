@@ -1,0 +1,38 @@
+# Compila con los avisos como errores y ejecuta todas las pruebas en Linux y en Windows.
+# Sin secretos: las pruebas no usan la API de Anthropic (vacían ANTHROPIC_API_KEY) ni los scripts .ps1.
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  compilar-y-probar:
+    name: Compilar y probar (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    env:
+      DOTNET_NOLOGO: "true"
+      DOTNET_CLI_TELEMETRY_OPTOUT: "true"
+    steps:
+      - name: Descargar el código
+        uses: actions/checkout@v5.0.0
+
+      - name: Instalar el SDK de .NET fijado en global.json
+        uses: actions/setup-dotnet@v5.0.0
+        with:
+          global-json-file: global.json
+
+      - name: Compilar (avisos como errores)
+        run: dotnet build Expedientes.slnx -c Release -warnaserror
+
+      - name: Probar
+        run: dotnet test Expedientes.slnx -c Release --no-build
