@@ -9,14 +9,16 @@ public enum TipoAviso
 {
     RevisionHumana,
     ClasificacionFallida,
+    MensajeFallido,
 }
 
 /// <summary>Aviso estructurado: lo que una persona tiene que mirar y por qué.</summary>
 /// <param name="Id">Derivado del evento que lo provoca: si se repite, el Id coincide y se puede deduplicar.</param>
+/// <param name="DocumentoId">Nulo solo si el mensaje fallido no permite saber de qué documento era.</param>
 public sealed record Aviso(
     Guid Id,
     TipoAviso Tipo,
-    Guid DocumentoId,
+    Guid? DocumentoId,
     Guid CorrelacionId,
     string Motivo,
     CategoriaDocumento? Categoria,

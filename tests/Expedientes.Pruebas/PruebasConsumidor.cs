@@ -149,20 +149,42 @@ public sealed class PruebasConsumidor : IDisposable
     }
 
     [Fact]
-    public async Task Ignora_los_eventos_de_otro_tipo_sin_bloquearse()
+    public async Task Un_evento_de_otro_tipo_se_ignora_dejando_constancia_en_el_log()
     {
         var manejador = new ManejadorDePrueba<DocumentoClasificado>();
+        var registro = new RegistroDePrueba<ConsumidorEventos<DocumentoClasificado>>();
         await PublicarAsync(PruebasBuzon.NuevoSobre("de-otro-tipo"));
 
         var consumidor = new ConsumidorEventos<DocumentoClasificado>(
-            Tema, Nombre, CarpetaEstado, manejador, _buzon, _buzon, Rapidas, TimeProvider.System,
-            NullLogger<ConsumidorEventos<DocumentoClasificado>>.Instance);
+            Tema, Nombre, CarpetaEstado, manejador, _buzon, _buzon, Rapidas, TimeProvider.System, registro);
         await consumidor.StartAsync(CancellationToken.None);
         await Esperar.HastaQueAsync(async () => await OffsetGuardadoAsync() == 1, "pasar por encima del evento ajeno");
         await consumidor.StopAsync(CancellationToken.None);
 
         Assert.Equal(0, manejador.Total);
         Assert.Empty(_buzon.Eventos(Temas.Fallidos(Tema)));
+        Assert.Contains(registro.Entradas, e => e.Nivel == Microsoft.Extensions.Logging.LogLevel.Information
+            && e.Mensaje.Contains("Se ignora DocumentoRecibido", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task Una_version_desconocida_del_tipo_esperado_va_a_fallidos_sin_llamar_al_manejador()
+    {
+        var manejador = new ManejadorDePrueba<DocumentoRecibido>();
+        var futura = PruebasBuzon.NuevoSobre("v2") with { Version = 2 };
+        var siguiente = PruebasBuzon.NuevoSobre("v1");
+        await PublicarAsync(futura, siguiente);
+
+        var consumidor = Crear(manejador);
+        await consumidor.StartAsync(CancellationToken.None);
+        await Esperar.HastaQueAsync(async () => await OffsetGuardadoAsync() == 2, "pasar la versión desconocida y seguir");
+        await consumidor.StopAsync(CancellationToken.None);
+
+        Assert.Equal(0, manejador.Llamadas(futura.Id));
+        Assert.Equal(1, manejador.Llamadas(siguiente.Id));
+        var fallido = Assert.Single(_buzon.Eventos(Temas.Fallidos(Tema))).LeerDatos<MensajeFallido>();
+        Assert.Equal((futura.Id, 2), (fallido.Original.Id, fallido.Original.Version));
+        Assert.Contains("Versión no soportada", fallido.Motivo, StringComparison.Ordinal);
     }
 
     private string CarpetaEstado => _carpeta.Sub("estado");

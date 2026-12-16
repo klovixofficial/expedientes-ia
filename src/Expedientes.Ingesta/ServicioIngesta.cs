@@ -29,6 +29,8 @@ public static class ServicioIngesta
             Temas.DocumentosClasificados, "ingesta-proyeccion-clasificados");
         builder.Services.AgregarConsumidor<ClasificacionFallida, ProyeccionFallidos>(
             Temas.DocumentosRecibidosFallidos, "ingesta-proyeccion-fallidos");
+        builder.Services.AgregarConsumidor<MensajeFallido, ProyeccionMensajesFallidos>(
+            Temas.DocumentosRecibidosFallidos, "ingesta-proyeccion-mensajes-fallidos");
 
         var app = builder.Build();
         app.UseExceptionHandler();

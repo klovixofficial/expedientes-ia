@@ -59,6 +59,28 @@ public sealed class PruebasExtremoAExtremo
         Assert.Equal(3, clasificador.Llamadas);
     }
 
+    [Fact]
+    public async Task Un_MensajeFallido_generico_llega_a_la_proyeccion_y_a_los_avisos()
+    {
+        // El clasificador no termina nunca: el documento se queda en Recibido hasta que llega el fallo.
+        await using var sistema = await SistemaEnProceso.ArrancarAsync(new ClasificadorBloqueado());
+        var (alta, _) = await sistema.EnviarAsync("factura-ejemplo.txt", Ejemplos.FacturaClara);
+
+        var original = SobreEvento.Crear(
+            new DocumentoRecibido(alta.Id, "factura-ejemplo.txt", "texto"), alta.CorrelacionId, null, TimeProvider.System)
+            with { Version = 2 };
+        var fallido = SobreEvento.Crear(
+            new MensajeFallido(original, "Versión no soportada: DocumentoRecibido v2", 0), alta.CorrelacionId, original.Id, TimeProvider.System);
+        await sistema.PublicarEnBuzonAsync(Temas.DocumentosRecibidosFallidos, fallido);
+
+        var documento = await sistema.EsperarEstadoAsync(alta.Id, EstadoDocumento.Fallido);
+        var aviso = await sistema.EsperarAvisoAsync(alta.Id);
+
+        Assert.Contains("Versión no soportada", documento.Motivo, StringComparison.Ordinal);
+        Assert.Equal(TipoAviso.MensajeFallido, aviso.Tipo);
+        Assert.Equal(alta.CorrelacionId, aviso.CorrelacionId);
+    }
+
     [Theory]
     [InlineData("", "factura.txt", "texto")]
     [InlineData("   ", "factura.txt", "texto")]

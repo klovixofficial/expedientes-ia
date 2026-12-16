@@ -130,9 +130,22 @@ public sealed class ConsumidorEventos<T> : BackgroundService where T : IEvento
             return;
         }
 
-        if (!sobre.Es<T>())
+        if (sobre.Tipo != T.TipoEvento)
         {
-            _logger.LogDebug("Se ignora {Tipo} v{Version}: este consumidor espera {Esperado}", sobre.Tipo, sobre.Version, T.TipoEvento);
+            // Un tema puede llevar varios tipos (p. ej. la cola de fallidos): lo que no es para este
+            // consumidor se deja pasar, pero queda constancia.
+            _logger.LogInformation("Se ignora {Tipo} v{Version}: este consumidor atiende {Esperado}", sobre.Tipo, sobre.Version, T.TipoEvento);
+            return;
+        }
+
+        if (sobre.Version != T.VersionEvento)
+        {
+            // Es nuestro tipo con una versión que no sabemos leer. Se desvía a fallidos con el sobre
+            // entero (no se pierde: se puede reinyectar cuando haya un consumidor que la entienda)
+            // en vez de parar la cola, que dejaría sin procesar todo lo demás por un solo productor.
+            await DesviarAFallidosAsync(sobre,
+                $"Versión no soportada: {sobre.Tipo} v{sobre.Version} (este consumidor lee v{T.VersionEvento})", 0, ct);
+            await _almacen.MarcarProcesadoAsync(sobre.Id, ct);
             return;
         }
 

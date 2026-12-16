@@ -42,6 +42,33 @@ public sealed class ProyeccionFallidos(
         });
 }
 
+/// <summary>
+/// Fallo genérico de la cola de fallidos (por ejemplo, una versión que el clasificador no sabe
+/// leer). Si el original identifica el documento, se marca como fallido; si no, se avisa en el log.
+/// </summary>
+public sealed class ProyeccionMensajesFallidos(
+    AlmacenConBandeja<EstadoIngesta> almacen,
+    TimeProvider reloj,
+    ILogger<ProyeccionMensajesFallidos> logger) : IManejadorEvento<MensajeFallido>
+{
+    public Task ManejarAsync(MensajeFallido evento, ContextoEvento contexto, CancellationToken ct)
+    {
+        if (evento.DocumentoIdOriginal() is not { } documentoId)
+        {
+            logger.LogWarning("Mensaje fallido sin documento identificable ({Tipo} v{Version}): {Motivo}",
+                evento.Original.Tipo, evento.Original.Version, evento.Motivo);
+            return Task.CompletedTask;
+        }
+
+        return Proyecciones.ActualizarAsync(almacen, documentoId, logger, ct, r => r with
+        {
+            Estado = EstadoDocumento.Fallido,
+            Motivo = evento.Motivo,
+            ActualizadoUtc = reloj.GetUtcNow(),
+        });
+    }
+}
+
 internal static class Proyecciones
 {
     public static Task ActualizarAsync(

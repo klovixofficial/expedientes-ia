@@ -188,6 +188,18 @@ public sealed class RegistroDePrueba<T> : ILogger<T>
         => Entradas.Enqueue((logLevel, formatter(state, exception)));
 }
 
+/// <summary>Clasificador que no termina nunca (hasta que se cancela): deja el documento en Recibido.</summary>
+public sealed class ClasificadorBloqueado : IClasificadorDocumentos
+{
+    public string Nombre => "bloqueado";
+
+    public async Task<ResultadoClasificacion> ClasificarAsync(string nombreFichero, string texto, CancellationToken ct)
+    {
+        await Task.Delay(Timeout.Infinite, ct);
+        throw new InvalidOperationException("Inalcanzable");
+    }
+}
+
 /// <summary>Clasificador que falla siempre, con un error reintentable (como una API caída).</summary>
 public sealed class ClasificadorQueSiempreFalla : IClasificadorDocumentos
 {

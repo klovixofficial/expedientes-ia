@@ -20,6 +20,8 @@ public sealed class SistemaEnProceso : IAsyncDisposable
 
     private SistemaEnProceso(CarpetaTemporal carpeta) => _carpeta = carpeta;
 
+    public ServidorEnPrueba Buzon { get; private set; } = null!;
+
     public ServidorEnPrueba Ingesta { get; private set; } = null!;
 
     public ServidorEnPrueba Avisos { get; private set; } = null!;
@@ -29,7 +31,7 @@ public sealed class SistemaEnProceso : IAsyncDisposable
         var sistema = new SistemaEnProceso(new CarpetaTemporal());
         try
         {
-            var buzon = await sistema.AnadirAsync(ServicioBuzon.Construir, "buzon", new Dictionary<string, string?>());
+            var buzon = sistema.Buzon = await sistema.AnadirAsync(ServicioBuzon.Construir, "buzon", new Dictionary<string, string?>());
             var comunes = new Dictionary<string, string?>
             {
                 ["Buzon:Url"] = buzon.Direccion.ToString(),
@@ -70,6 +72,13 @@ public sealed class SistemaEnProceso : IAsyncDisposable
         Assert.Equal(HttpStatusCode.Accepted, respuesta.StatusCode);
         var alta = (await respuesta.Content.ReadFromJsonAsync<RespuestaAlta>(OpcionesJson.Predeterminadas))!;
         return (alta, respuesta.Headers.Location!);
+    }
+
+    /// <summary>Publica directamente en el buzón, como haría otro productor.</summary>
+    public async Task PublicarEnBuzonAsync(string tema, SobreEvento sobre)
+    {
+        using var respuesta = await Buzon.Cliente.PostAsJsonAsync($"temas/{tema}/eventos", sobre, OpcionesJson.Predeterminadas);
+        respuesta.EnsureSuccessStatusCode();
     }
 
     public async Task<VistaDocumento> EsperarEstadoAsync(Guid id, EstadoDocumento esperado)

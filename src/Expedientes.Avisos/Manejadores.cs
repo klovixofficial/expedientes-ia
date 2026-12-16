@@ -25,6 +25,21 @@ public sealed class AvisoRevisionHumana(RegistroAvisos registro, TimeProvider re
     }
 }
 
+/// <summary>Avisa de un fallo genérico de la cola (versión desconocida, datos ilegibles...).</summary>
+public sealed class AvisoMensajeFallido(RegistroAvisos registro, TimeProvider reloj) : IManejadorEvento<MensajeFallido>
+{
+    public Task ManejarAsync(MensajeFallido evento, ContextoEvento contexto, CancellationToken ct)
+        => registro.RegistrarAsync(new Aviso(
+            IdDeterminista.Desde(contexto.Sobre.Id, "aviso"),
+            TipoAviso.MensajeFallido,
+            evento.DocumentoIdOriginal(),
+            contexto.Sobre.CorrelacionId,
+            $"Mensaje {evento.Original.Tipo} v{evento.Original.Version} desviado tras {evento.Intentos} intentos: {evento.Motivo}",
+            null,
+            null,
+            reloj.GetUtcNow()), ct);
+}
+
 /// <summary>Avisa de cada documento cuya clasificación se dio por perdida.</summary>
 public sealed class AvisoClasificacionFallida(RegistroAvisos registro, TimeProvider reloj) : IManejadorEvento<ClasificacionFallida>
 {

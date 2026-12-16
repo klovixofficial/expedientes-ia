@@ -23,6 +23,8 @@ public static class ServicioAvisos
             Temas.DocumentosClasificados, "avisos-revision-humana");
         builder.Services.AgregarConsumidor<ClasificacionFallida, AvisoClasificacionFallida>(
             Temas.DocumentosRecibidosFallidos, "avisos-clasificacion-fallida");
+        builder.Services.AgregarConsumidor<MensajeFallido, AvisoMensajeFallido>(
+            Temas.DocumentosRecibidosFallidos, "avisos-mensaje-fallido");
 
         var app = builder.Build();
         app.UseExceptionHandler();

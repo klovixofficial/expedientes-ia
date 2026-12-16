@@ -59,4 +59,16 @@ public sealed record MensajeFallido(SobreEvento Original, string Motivo, int Int
 {
     public static string TipoEvento => "MensajeFallido";
     public static int VersionEvento => 1;
+
+    /// <summary>
+    /// Id del documento afectado, si el original lo lleva en <c>documentoId</c>. Se lee del JSON
+    /// sin deserializar el tipo, para que funcione también con versiones que no sabemos leer.
+    /// </summary>
+    public Guid? DocumentoIdOriginal()
+        => Original.Datos.ValueKind == System.Text.Json.JsonValueKind.Object
+           && Original.Datos.TryGetProperty("documentoId", out var id)
+           && id.ValueKind == System.Text.Json.JsonValueKind.String
+           && id.TryGetGuid(out var guid)
+            ? guid
+            : null;
 }
