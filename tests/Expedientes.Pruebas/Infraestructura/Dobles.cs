@@ -201,11 +201,14 @@ public sealed class RelojSinEsperas : TimeProvider
     /// <summary>Plazo que NO se acelera (el tiempo máximo por llamada): ese corre en tiempo real.</summary>
     public TimeSpan? NoAcelerar { get; set; }
 
+    /// <summary>Qué plazos se disparan al instante. Por defecto, todos menos <see cref="NoAcelerar"/>.</summary>
+    public Func<TimeSpan, bool>? DebeAcelerar { get; set; }
+
     public override DateTimeOffset GetUtcNow() => Ahora;
 
     public override ITimer CreateTimer(TimerCallback callback, object? state, TimeSpan dueTime, TimeSpan period)
     {
-        if (dueTime != Timeout.InfiniteTimeSpan && dueTime != NoAcelerar)
+        if (dueTime != Timeout.InfiniteTimeSpan && (DebeAcelerar?.Invoke(dueTime) ?? dueTime != NoAcelerar))
         {
             EsperasPedidas.Enqueue(dueTime);
             dueTime = TimeSpan.Zero;
