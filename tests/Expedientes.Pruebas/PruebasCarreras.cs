@@ -49,6 +49,17 @@ public sealed class PruebasCarreras : IDisposable
         Assert.Equal(EstadoDocumento.Clasificado, almacen.Consultar(e => e.Documentos[id].Estado));
     }
 
+    [Fact]
+    public void La_proyeccion_compara_la_traza_por_contenido_y_no_por_referencia()
+    {
+        var id = Guid.NewGuid();
+        RegistroDocumento Registro() => new(id, "f.txt", "t", Guid.Empty, EstadoDocumento.Clasificado, DateTimeOffset.UnixEpoch, DateTimeOffset.UnixEpoch,
+            Traza: [new PasoHerramienta(1, "buscar_cliente_por_nif", "{}", "{}", false)]);
+
+        Assert.True(Proyecciones.MismoContenido(Registro(), Registro() with { ActualizadoUtc = DateTimeOffset.UtcNow }));
+        Assert.False(Proyecciones.MismoContenido(Registro(), Registro() with { Traza = [] }));
+    }
+
     [Theory]
     [InlineData(true)]
     [InlineData(false)]

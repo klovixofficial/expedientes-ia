@@ -109,7 +109,7 @@ internal static class Proyecciones
             }
 
             var nuevo = cambio(registro);
-            if (nuevo == registro with { ActualizadoUtc = nuevo.ActualizadoUtc })
+            if (MismoContenido(nuevo, registro))
             {
                 return Cambio.Ninguno;
             }
@@ -118,4 +118,12 @@ internal static class Proyecciones
             logger.LogInformation("Documento {DocumentoId} pasa a {Estado}", documentoId, nuevo.Estado);
             return Cambio.SoloEstado;
         }, ct);
+
+    /// <summary>
+    /// Igualdad por contenido, sin la hora de actualización. La traza es una lista: la igualdad de
+    /// los <c>record</c> la compararía por referencia y siempre parecería distinta.
+    /// </summary>
+    internal static bool MismoContenido(RegistroDocumento a, RegistroDocumento b)
+        => a with { ActualizadoUtc = default, Traza = null } == b with { ActualizadoUtc = default, Traza = null }
+           && (a.Traza ?? []).SequenceEqual(b.Traza ?? []);
 }

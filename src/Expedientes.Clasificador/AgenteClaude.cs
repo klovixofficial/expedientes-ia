@@ -31,15 +31,28 @@ public sealed class OpcionesClaude
     public int MaxLlamadasHerramientas { get; set; } = 8;
 
     /// <summary>Tiempo máximo de cada llamada HTTP, sin contar las esperas entre reintentos.</summary>
-    public TimeSpan TiempoMaximoPorLlamada { get; set; } = TimeSpan.FromSeconds(60);
+    public TimeSpan TiempoMaximoPorLlamada { get; set; } = TimeSpan.FromSeconds(45);
 
     /// <summary>Reintentos de red de cada llamada (429, 5xx, cortes, tiempo agotado). Es la ÚNICA capa de reintentos de red.</summary>
-    public int MaxReintentos { get; set; } = 3;
+    public int MaxReintentos { get; set; } = 2;
 
     public TimeSpan EsperaBase { get; set; } = TimeSpan.FromSeconds(1);
 
     /// <summary>Tope de espera aunque la API pida más con <c>retry-after</c>.</summary>
-    public TimeSpan EsperaMaxima { get; set; } = TimeSpan.FromSeconds(30);
+    public TimeSpan EsperaMaxima { get; set; } = TimeSpan.FromSeconds(20);
+
+    /// <summary>Peor caso de UNA llamada con todos sus reintentos y esperas.</summary>
+    public TimeSpan PeorCasoPorLlamada => (TiempoMaximoPorLlamada * (MaxReintentos + 1)) + (EsperaMaxima * MaxReintentos);
+
+    /// <summary>
+    /// Nulo si una llamada completa (con todos sus reintentos) cabe en el presupuesto del mensaje;
+    /// si no, el motivo. La conversación entera, con varias vueltas, la corta el presupuesto.
+    /// </summary>
+    public string? ComprobarPresupuesto(TimeSpan presupuestoPorMensaje)
+        => PeorCasoPorLlamada < presupuestoPorMensaje
+            ? null
+            : $"Una llamada a Claude puede durar hasta {PeorCasoPorLlamada.TotalSeconds:0} s (tiempo máximo × intentos + esperas) " +
+              $"y el presupuesto por mensaje es de {presupuestoPorMensaje.TotalSeconds:0} s: los reintentos no cabrían.";
 }
 
 /// <summary>
@@ -319,6 +332,10 @@ public sealed class AgenteClaude : IClasificadorDocumentos
             {
                 ultimoError = $"sin respuesta en {_opciones.TiempoMaximoPorLlamada.TotalSeconds:0.#} s";
             }
+            catch (OperationCanceledException ex) when (intento > 0)
+            {
+                throw new CanceladoConMotivoException($"último error de Claude: {ultimoError}", ex, ct);
+            }
             catch (HttpRequestException ex)
             {
                 ultimoError = $"error de red: {ex.Message}";
@@ -337,7 +354,15 @@ public sealed class AgenteClaude : IClasificadorDocumentos
 
             _logger.LogWarning("Claude: {Error}; reintento {Reintento} de {MaxReintentos} en {Espera}",
                 ultimoError, intento + 1, _opciones.MaxReintentos, espera);
-            await Task.Delay(espera, _reloj, ct);
+            try
+            {
+                await Task.Delay(espera, _reloj, ct);
+            }
+            catch (OperationCanceledException ex)
+            {
+                // Se acabó el presupuesto del mensaje mientras se esperaba: que conste el error real.
+                throw new CanceladoConMotivoException($"último error de Claude: {ultimoError}", ex, ct);
+            }
         }
 
         // Ya se reintentó aquí: el consumidor no debe volver a empezar (una sola capa de reintentos de red).

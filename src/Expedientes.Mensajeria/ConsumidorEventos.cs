@@ -195,9 +195,11 @@ public sealed class ConsumidorEventos<T> : BackgroundService where T : IEvento
             {
                 throw;
             }
-            catch (OperationCanceledException) when (presupuesto.IsCancellationRequested)
+            catch (OperationCanceledException ex) when (presupuesto.IsCancellationRequested)
             {
-                motivo = PresupuestoAgotado(intento);
+                // En fallidos debe quedar el error real, no solo «se acabó el tiempo».
+                var causa = ex is CanceladoConMotivoException ? ex.Message : motivo is null ? null : $"último error: {motivo}";
+                motivo = causa is null ? PresupuestoAgotado(intento) : $"{PresupuestoAgotado(intento)}; {causa}";
                 _logger.LogWarning("{Motivo} en {Tipo}", motivo, sobre.Tipo);
                 break;
             }
@@ -325,6 +327,28 @@ public sealed class ColaDetenidaException : Exception
     }
 
     public ColaDetenidaException(string mensaje, Exception interna) : base(mensaje, interna)
+    {
+    }
+}
+/// <summary>
+/// Cancelación que lleva la causa real (por ejemplo, el último error de la API antes de agotarse
+/// el presupuesto), para que el motivo en fallidos sirva para algo.
+/// </summary>
+public sealed class CanceladoConMotivoException : OperationCanceledException
+{
+    public CanceladoConMotivoException(string motivo, Exception? interna, CancellationToken ct) : base(motivo, interna, ct)
+    {
+    }
+
+    public CanceladoConMotivoException()
+    {
+    }
+
+    public CanceladoConMotivoException(string mensaje) : base(mensaje)
+    {
+    }
+
+    public CanceladoConMotivoException(string mensaje, Exception interna) : base(mensaje, interna)
     {
     }
 }

@@ -95,6 +95,44 @@ public sealed class PruebasConsumidor : IDisposable
         Assert.Contains(siguiente.Id, manejador.Atendidos);
     }
 
+    [Fact]
+    public async Task Al_agotar_el_presupuesto_queda_en_fallidos_el_error_real_del_intento_anterior()
+    {
+        var sobre = PruebasBuzon.NuevoSobre("primero-falla-luego-se-cuelga");
+        await PublicarAsync(sobre);
+        var opciones = new OpcionesConsumidor
+        {
+            MaxIntentos = 5,
+            EsperaBase = TimeSpan.FromMilliseconds(5),
+            EsperaMaxima = TimeSpan.FromMilliseconds(10),
+            IntervaloSondeo = TimeSpan.FromMilliseconds(20),
+            PresupuestoPorMensaje = TimeSpan.FromMilliseconds(300),
+        };
+
+        var consumidor = new ConsumidorEventos<DocumentoRecibido>(Tema, Nombre, CarpetaEstado, new ManejadorQueFallaYSeCuelga(), _buzon, _buzon,
+            opciones, TimeProvider.System, NullLogger<ConsumidorEventos<DocumentoRecibido>>.Instance);
+        await consumidor.StartAsync(CancellationToken.None);
+        await Esperar.HastaQueAsync(async () => await OffsetGuardadoAsync() == 1, "resolver el mensaje");
+        await consumidor.StopAsync(CancellationToken.None);
+
+        var motivo = Assert.Single(_buzon.Eventos(Temas.Fallidos(Tema))).LeerDatos<MensajeFallido>().Motivo;
+        Assert.Contains("Presupuesto", motivo, StringComparison.Ordinal);
+        Assert.Contains("el proveedor devolvió 503", motivo, StringComparison.Ordinal);
+    }
+
+    private sealed class ManejadorQueFallaYSeCuelga : IManejadorEvento<DocumentoRecibido>
+    {
+        public async Task ManejarAsync(DocumentoRecibido evento, ContextoEvento contexto, CancellationToken ct)
+        {
+            if (contexto.Intento == 1)
+            {
+                throw new HttpRequestException("el proveedor devolvió 503");
+            }
+
+            await Task.Delay(Timeout.Infinite, ct);
+        }
+    }
+
     private sealed class ManejadorQueNoTermina(Guid idLento) : IManejadorEvento<DocumentoRecibido>
     {
         public System.Collections.Concurrent.ConcurrentBag<Guid> Atendidos { get; } = [];

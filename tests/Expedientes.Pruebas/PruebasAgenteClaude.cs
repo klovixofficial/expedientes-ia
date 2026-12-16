@@ -2,6 +2,7 @@ using System.Net;
 using System.Text.Json.Nodes;
 using Expedientes.Clasificador;
 using Expedientes.Contratos;
+using Expedientes.Mensajeria;
 using Expedientes.Pruebas.Infraestructura;
 using Microsoft.Extensions.Logging.Abstractions;
 
@@ -286,6 +287,16 @@ public sealed class PruebasAgenteClaude
         Assert.Equal(3, _http.Peticiones.Count);
         Assert.Equal(2, _reloj.EsperasPedidas.Count);
         Assert.Contains("3 intentos", error.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void Una_llamada_con_todos_sus_reintentos_tiene_que_caber_en_el_presupuesto_del_mensaje()
+    {
+        var porDefecto = new OpcionesClaude();
+
+        Assert.Null(porDefecto.ComprobarPresupuesto(new OpcionesConsumidor().PresupuestoPorMensaje));
+        Assert.Contains("no cabrían", porDefecto.ComprobarPresupuesto(TimeSpan.FromMinutes(1)), StringComparison.Ordinal);
+        Assert.Equal(TimeSpan.FromSeconds((45 * 3) + (20 * 2)), porDefecto.PeorCasoPorLlamada);
     }
 
     [Fact]

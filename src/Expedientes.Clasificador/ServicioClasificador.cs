@@ -51,6 +51,14 @@ public static class ServicioClasificador
         }
 
         builder.Services.AddOptions<OpcionesClaude>().BindConfiguration(OpcionesClaude.Seccion);
+
+        // Coherencia de tiempos al arrancar: mejor no arrancar que descubrirlo con la cola parada.
+        var opcionesClaude = builder.Configuration.GetSection(OpcionesClaude.Seccion).Get<OpcionesClaude>() ?? new OpcionesClaude();
+        var opcionesConsumidor = builder.Configuration.GetSection(OpcionesConsumidor.Seccion).Get<OpcionesConsumidor>() ?? new OpcionesConsumidor();
+        if (opcionesClaude.ComprobarPresupuesto(opcionesConsumidor.PresupuestoPorMensaje) is { } problema)
+        {
+            throw new InvalidOperationException(problema);
+        }
         // Sin tiempo máximo en el HttpClient: lo controla el clasificador en cada llamada.
         builder.Services.AddHttpClient(AgenteClaude.NombreCliente, c => c.Timeout = Timeout.InfiniteTimeSpan);
         builder.Services.TryAddSingleton<IClasificadorDocumentos>(sp => new AgenteClaude(
