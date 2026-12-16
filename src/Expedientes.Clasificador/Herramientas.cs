@@ -80,7 +80,10 @@ public sealed partial class SesionHerramientas
         _logger = logger;
         _textoParaNif = NormalizarNif($"{documento.NombreFichero}\n{documento.Texto}");
         _fechasValidas = [documento.FechaRecepcion, .. FechasEnTexto(documento.Texto)];
+        _nifEnTexto = Privacidad.PrimerNif(documento.Texto);
     }
+
+    private readonly string? _nifEnTexto;
 
     public static IReadOnlyList<string> Nombres { get; } = [BuscarCliente, ConsultarPlazo, PedirRevision];
 
@@ -178,6 +181,12 @@ public sealed partial class SesionHerramientas
         {
             motivos.Add($"El NIF {Privacidad.EnmascararNif(nif)} no figura en el catálogo de clientes.");
         }
+        else if (_nifEnTexto is { } nifSinBuscar)
+        {
+            // El texto lleva un NIF reconocible, pero ni se buscó ni se extrajo: no se puede dar por
+            // bueno un documento sin cliente cuando el propio documento dice quién es.
+            motivos.Add($"El documento contiene el NIF {Privacidad.EnmascararNif(nifSinBuscar)} y no se buscó el cliente.");
+        }
 
         DateOnly? fechaLimite = null;
         if (_plazo is { } plazo)
@@ -264,7 +273,8 @@ public sealed partial class SesionHerramientas
             throw new ArgumentoNoValidoException("el motivo está vacío.");
         }
 
-        _revisionesPedidas.Add($"Revisión pedida por el agente: {motivo}");
+        // Texto libre del modelo: puede llevar un NIF, y este motivo acaba en avisos y en el log.
+        _revisionesPedidas.Add($"Revisión pedida por el agente: {Privacidad.EnmascararNifsEnTexto(motivo)}");
         return Exito(new JsonObject { ["registrado"] = true });
     }
 
@@ -349,9 +359,20 @@ public sealed partial class SesionHerramientas
 }
 
 /// <summary>Datos personales fuera de los logs y de los mensajes que se enseñan.</summary>
-public static class Privacidad
+public static partial class Privacidad
 {
     /// <summary>Deja ver los cinco primeros caracteres: «B00000000» → «B0000****».</summary>
     public static string EnmascararNif(string nif)
         => string.IsNullOrEmpty(nif) ? "" : nif.Length <= 5 ? new string('*', nif.Length) : nif[..5] + new string('*', nif.Length - 5);
+
+    /// <summary>Enmascara cualquier NIF, NIE o CIF que aparezca en un texto libre.</summary>
+    public static string EnmascararNifsEnTexto(string texto)
+        => NifEnTexto().Replace(texto, m => EnmascararNif(m.Value));
+
+    /// <summary>Primer NIF, NIE o CIF reconocible en el texto, o nulo.</summary>
+    public static string? PrimerNif(string texto)
+        => NifEnTexto().Match(texto) is { Success: true } m ? m.Value.ToUpperInvariant() : null;
+
+    [GeneratedRegex(@"\b(?:\d{8}[A-Z]|[XYZ]\d{7}[A-Z]|[ABCDEFGHJNPQRSUVW]\d{7}[0-9A-J])\b", RegexOptions.CultureInvariant | RegexOptions.IgnoreCase)]
+    private static partial Regex NifEnTexto();
 }

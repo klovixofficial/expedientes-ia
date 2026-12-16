@@ -439,7 +439,10 @@ public sealed class AgenteClaude : IClasificadorDocumentos
                 ? m.GetString()!
                 : throw Invalida("falta «motivo»");
 
-            return new ResultadoClasificacion(categoria, confianza, campos, motivo.Length > 500 ? motivo[..500] : motivo);
+            // El motivo es texto libre del modelo y acaba en eventos, avisos y log: sin NIF a la vista.
+            // (El NIF extraído sí va completo en «campos», que es un dato del expediente y no se registra en el log.)
+            motivo = Privacidad.EnmascararNifsEnTexto(motivo.Length > 500 ? motivo[..500] : motivo);
+            return new ResultadoClasificacion(categoria, confianza, campos, motivo);
         }
     }
 

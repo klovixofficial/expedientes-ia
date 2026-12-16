@@ -64,7 +64,11 @@ public static class AnexoJsonl
     }
 
     /// <summary>Añade una línea (el salto lo pone este método) y la fuerza a disco antes de volver.</summary>
-    public static async Task AnadirLineaAsync(string ruta, ReadOnlyMemory<byte> linea)
+    public static Task AnadirLineaAsync(string ruta, ReadOnlyMemory<byte> linea)
+        => AnadirLineaAsync(ruta, linea, envolver: null);
+
+    /// <param name="envolver">Solo para pruebas: envuelve el flujo de escritura (por ejemplo, para que falle a mitad).</param>
+    internal static async Task AnadirLineaAsync(string ruta, ReadOnlyMemory<byte> linea, Func<Stream, Stream>? envolver)
     {
         var bytes = new byte[linea.Length + 1];
         linea.CopyTo(bytes);
@@ -75,7 +79,8 @@ public static class AnexoJsonl
         try
         {
             // Sin cancelación: una línea empezada se termina.
-            await fichero.WriteAsync(bytes, CancellationToken.None);
+            var destino = envolver?.Invoke(fichero) ?? fichero;
+            await destino.WriteAsync(bytes, CancellationToken.None);
             fichero.Flush(flushToDisk: true);
         }
         catch

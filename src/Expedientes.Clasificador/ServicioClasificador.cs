@@ -59,6 +59,7 @@ public static class ServicioClasificador
         {
             throw new InvalidOperationException(problema);
         }
+
         // Sin tiempo máximo en el HttpClient: lo controla el clasificador en cada llamada.
         builder.Services.AddHttpClient(AgenteClaude.NombreCliente, c => c.Timeout = Timeout.InfiniteTimeSpan);
         builder.Services.TryAddSingleton<IClasificadorDocumentos>(sp => new AgenteClaude(
