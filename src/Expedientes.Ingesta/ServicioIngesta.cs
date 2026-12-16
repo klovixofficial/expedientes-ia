@@ -86,7 +86,7 @@ public static class ServicioIngesta
         await almacen.ModificarAsync(estado =>
         {
             estado.Documentos[id] = new RegistroDocumento(id, nombre, texto, correlacion, EstadoDocumento.Recibido, ahora, ahora);
-            return [new EventoPendiente(Temas.DocumentosRecibidos, sobre)];
+            return Cambio.ConEventos(new EventoPendiente(Temas.DocumentosRecibidos, sobre));
         }, ct);
 
         logs.CreateLogger(typeof(ServicioIngesta)).LogInformation(

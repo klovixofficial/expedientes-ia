@@ -1,0 +1,88 @@
+using Expedientes.Clasificador;
+using Expedientes.Contratos;
+using Expedientes.Ingesta;
+using Expedientes.Mensajeria;
+using Expedientes.Pruebas.Infraestructura;
+using Microsoft.Extensions.Logging.Abstractions;
+using Microsoft.Extensions.Options;
+
+namespace Expedientes.Pruebas;
+
+/// <summary>Clasificado y fallido que compiten por el mismo documento.</summary>
+public sealed class PruebasCarreras : IDisposable
+{
+    private readonly CarpetaTemporal _carpeta = new();
+
+    public void Dispose() => _carpeta.Dispose();
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task En_la_proyeccion_gana_la_clasificacion_llegue_en_el_orden_que_llegue(bool primeroElFallo)
+    {
+        using var almacen = new AlmacenConBandeja<EstadoIngesta>(_carpeta.Sub("estado.json"));
+        var id = Guid.NewGuid();
+        await almacen.ModificarAsync(e =>
+        {
+            e.Documentos[id] = new RegistroDocumento(id, "f.txt", "texto", Guid.NewGuid(), EstadoDocumento.Recibido,
+                DateTimeOffset.UnixEpoch, DateTimeOffset.UnixEpoch);
+            return Cambio.SoloEstado;
+        }, CancellationToken.None);
+
+        var clasificados = new ProyeccionClasificados(almacen, TimeProvider.System, NullLogger<ProyeccionClasificados>.Instance);
+        var fallidos = new ProyeccionFallidos(almacen, TimeProvider.System, NullLogger<ProyeccionFallidos>.Instance);
+        var contexto = new ContextoEvento(PruebasBuzon.NuevoSobre("x"), "t", 0, 1);
+        var clasificado = new DocumentoClasificado(id, CategoriaDocumento.Factura, 0.9, CamposExtraidos.Vacios, "m", false, "reglas");
+        var fallo = new ClasificacionFallida(id, "se perdió la respuesta", 3, Guid.NewGuid());
+
+        if (primeroElFallo)
+        {
+            await fallidos.ManejarAsync(fallo, contexto, CancellationToken.None);
+            await clasificados.ManejarAsync(clasificado, contexto, CancellationToken.None);
+        }
+        else
+        {
+            await clasificados.ManejarAsync(clasificado, contexto, CancellationToken.None);
+            await fallidos.ManejarAsync(fallo, contexto, CancellationToken.None);
+        }
+
+        Assert.Equal(EstadoDocumento.Clasificado, almacen.Consultar(e => e.Documentos[id].Estado));
+    }
+
+    [Fact]
+    public async Task Si_el_clasificado_ya_se_publico_no_se_desvia_tambien_a_fallidos()
+    {
+        // El buzón guarda cada publicación pero «pierde» la respuesta: el clasificador cree que
+        // falló, reintenta y agota los intentos, aunque su resultado ya está en el tema.
+        var buzon = new BuzonEnMemoria { Idempotente = true };
+        var sobre = SobreEvento.Crear(new DocumentoRecibido(Guid.NewGuid(), "factura.txt", Ejemplos.FacturaClara),
+            Guid.NewGuid(), null, TimeProvider.System);
+        await buzon.PublicarAsync(Temas.DocumentosRecibidos, sobre, CancellationToken.None);
+        buzon.PerderRespuestas = true;
+
+        var manejador = new ManejadorDocumentoRecibido(
+            new ClasificadorPorReglas(), buzon, buzon, Options.Create(new OpcionesClasificador()), TimeProvider.System,
+            NullLogger<ManejadorDocumentoRecibido>.Instance);
+        var consumidor = new ConsumidorEventos<DocumentoRecibido>(
+            Temas.DocumentosRecibidos, "carrera", _carpeta.Sub("estado"), manejador, buzon, buzon,
+            new OpcionesConsumidor { MaxIntentos = 3, EsperaBase = TimeSpan.FromMilliseconds(2), EsperaMaxima = TimeSpan.FromMilliseconds(5), IntervaloSondeo = TimeSpan.FromMilliseconds(20) },
+            TimeProvider.System, NullLogger<ConsumidorEventos<DocumentoRecibido>>.Instance);
+
+        await consumidor.StartAsync(CancellationToken.None);
+        await Esperar.HastaQueAsync(async () =>
+        {
+            try
+            {
+                return await new AlmacenEstadoConsumidor(_carpeta.Sub("estado"), "carrera", 100).CargarAsync(CancellationToken.None) == 1;
+            }
+            catch (IOException)
+            {
+                return false;
+            }
+        }, "resolver el evento");
+        await consumidor.StopAsync(CancellationToken.None);
+
+        Assert.Single(buzon.Eventos(Temas.DocumentosClasificados));
+        Assert.Empty(buzon.Eventos(Temas.DocumentosRecibidosFallidos));
+    }
+}

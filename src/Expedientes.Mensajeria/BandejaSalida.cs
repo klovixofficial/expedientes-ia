@@ -9,6 +9,19 @@ namespace Expedientes.Mensajeria;
 /// <summary>Evento pendiente de publicar, con el tema de destino.</summary>
 public sealed record EventoPendiente(string Tema, SobreEvento Sobre);
 
+/// <summary>Resultado de una modificación: si hay algo que guardar y qué eventos encolar.</summary>
+public sealed record Cambio(bool HayCambios, IReadOnlyList<EventoPendiente> Eventos)
+{
+    /// <summary>Nada que guardar: no se toca el disco.</summary>
+    public static Cambio Ninguno { get; } = new(false, []);
+
+    /// <summary>Cambia el estado, sin eventos.</summary>
+    public static Cambio SoloEstado { get; } = new(true, []);
+
+    /// <summary>Cambia el estado y encola estos eventos en la misma escritura.</summary>
+    public static Cambio ConEventos(params EventoPendiente[] eventos) => new(true, eventos);
+}
+
 /// <summary>
 /// Estado de un servicio y su bandeja de salida («outbox») en un único fichero.
 /// </summary>
@@ -73,8 +86,8 @@ public sealed class AlmacenConBandeja<TEstado> : IDisposable where TEstado : cla
     /// Aplica un cambio y encola los eventos que devuelve, todo en una escritura atómica.
     /// Si la escritura falla, no cambia nada: ni estado ni bandeja.
     /// </summary>
-    /// <param name="cambio">Recibe una copia del estado para modificarla y devuelve los eventos a publicar.</param>
-    public async Task ModificarAsync(Func<TEstado, IEnumerable<EventoPendiente>> cambio, CancellationToken ct)
+    /// <param name="cambio">Recibe una copia del estado para modificarla y dice si hay cambios y qué eventos publicar.</param>
+    public async Task ModificarAsync(Func<TEstado, Cambio> cambio, CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(cambio);
         int nuevos;
@@ -82,7 +95,13 @@ public sealed class AlmacenConBandeja<TEstado> : IDisposable where TEstado : cla
         try
         {
             var copia = Clonar(_estado);
-            var eventos = cambio(copia).ToList();
+            var resultado = cambio(copia);
+            if (!resultado.HayCambios)
+            {
+                return;
+            }
+
+            var eventos = resultado.Eventos;
             var pendientes = new List<EventoPendiente>(_pendientes.Count + eventos.Count);
             pendientes.AddRange(_pendientes);
             pendientes.AddRange(eventos);

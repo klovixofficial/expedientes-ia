@@ -21,6 +21,9 @@ public interface ILectorEventos
 {
     /// <summary>Devuelve como mucho <paramref name="max"/> eventos con offset mayor o igual que <paramref name="desde"/>.</summary>
     Task<IReadOnlyList<EventoConOffset>> LeerAsync(string tema, long desde, int max, CancellationToken ct);
+
+    /// <summary>Indica si el tema ya contiene un evento con ese Id.</summary>
+    Task<bool> ExisteAsync(string tema, Guid idEvento, CancellationToken ct);
 }
 
 /// <summary>Cliente HTTP del buzón. Crea el <see cref="HttpClient"/> en cada llamada desde la fábrica.</summary>
@@ -52,5 +55,18 @@ public sealed class ClienteBuzon(IHttpClientFactory fabrica) : IPublicadorEvento
         var respuesta = await cliente.GetFromJsonAsync<RespuestaLectura>(
             $"temas/{Uri.EscapeDataString(tema)}/eventos?desde={desde}&max={max}", OpcionesJson.Predeterminadas, ct);
         return respuesta?.Eventos ?? throw new HttpRequestException($"El buzón devolvió una respuesta vacía al leer «{tema}».");
+    }
+
+    public async Task<bool> ExisteAsync(string tema, Guid idEvento, CancellationToken ct)
+    {
+        var cliente = fabrica.CreateClient(NombreCliente);
+        using var respuesta = await cliente.GetAsync($"temas/{Uri.EscapeDataString(tema)}/eventos/{idEvento}", ct);
+        return respuesta.StatusCode switch
+        {
+            System.Net.HttpStatusCode.OK => true,
+            System.Net.HttpStatusCode.NotFound => false,
+            _ => throw new HttpRequestException(
+                $"El buzón respondió {(int)respuesta.StatusCode} al buscar un evento en «{tema}».", null, respuesta.StatusCode),
+        };
     }
 }

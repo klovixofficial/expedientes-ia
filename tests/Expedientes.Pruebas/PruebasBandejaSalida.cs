@@ -27,7 +27,7 @@ public sealed class PruebasBandejaSalida : IDisposable
         await almacen.ModificarAsync(estado =>
         {
             estado.Valores.Add("doc-1");
-            return [new EventoPendiente("pruebas.bandeja", sobre)];
+            return Cambio.ConEventos(new EventoPendiente("pruebas.bandeja", sobre));
         }, CancellationToken.None);
 
         // Estado y evento están en disco juntos: un proceso nuevo los vería aunque este muriera ahora.

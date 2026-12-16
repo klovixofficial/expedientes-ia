@@ -19,6 +19,12 @@ public sealed class BuzonEnMemoria : IPublicadorEventos, ILectorEventos
 
     public volatile bool Caido;
 
+    /// <summary>Como el buzón real: un Id repetido no se añade.</summary>
+    public bool Idempotente { get; init; }
+
+    /// <summary>Guarda el evento pero «pierde» la respuesta: el publicador cree que falló.</summary>
+    public volatile bool PerderRespuestas;
+
     public int IntentosFallidos => Volatile.Read(ref _intentosFallidos);
 
     public IReadOnlyList<SobreEvento> Eventos(string tema)
@@ -44,8 +50,32 @@ public sealed class BuzonEnMemoria : IPublicadorEventos, ILectorEventos
                 _temas[tema] = lista = [];
             }
 
+            var existente = lista.FindIndex(s => s.Id == sobre.Id);
+            if (Idempotente && existente >= 0)
+            {
+                return Task.FromResult(new RespuestaPublicacion(existente, Duplicado: true));
+            }
+
             lista.Add(sobre);
+            if (PerderRespuestas)
+            {
+                throw new HttpRequestException("Se perdió la respuesta del buzón (simulado).");
+            }
+
             return Task.FromResult(new RespuestaPublicacion(lista.Count - 1, Duplicado: false));
+        }
+    }
+
+    public Task<bool> ExisteAsync(string tema, Guid idEvento, CancellationToken ct)
+    {
+        if (Caido)
+        {
+            throw new HttpRequestException("Buzón caído (simulado).");
+        }
+
+        lock (_cerrojo)
+        {
+            return Task.FromResult(_temas.TryGetValue(tema, out var lista) && lista.Exists(s => s.Id == idEvento));
         }
     }
 

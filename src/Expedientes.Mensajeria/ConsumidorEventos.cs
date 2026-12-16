@@ -217,6 +217,13 @@ public sealed class ConsumidorEventos<T> : BackgroundService where T : IEvento
         {
             try
             {
+                if (await _manejador.YaResueltoAsync(original, ct))
+                {
+                    _logger.LogInformation("Evento {EventoId}: su resultado ya está publicado; no se desvía a {TemaFallidos} ({Motivo})",
+                        original.Id, temaFallidos, motivo);
+                    return;
+                }
+
                 await _publicador.PublicarAsync(temaFallidos, fallido, ct);
                 _logger.LogWarning("Evento {EventoId} desviado a {TemaFallidos} tras {Intentos} intentos: {Motivo}",
                     original.Id, temaFallidos, intentos, motivo);

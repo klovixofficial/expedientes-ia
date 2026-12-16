@@ -26,6 +26,13 @@ public interface IManejadorEvento<T> where T : IEvento
     /// </summary>
     SobreEvento CrearSobreFallido(SobreEvento original, string motivo, int intentos, TimeProvider reloj)
         => SobresFallidos.Generico(original, motivo, intentos, reloj);
+
+    /// <summary>
+    /// Se consulta justo antes de desviar a fallidos: si el efecto del evento ya consta (por ejemplo,
+    /// su resultado se publicó pero se perdió la confirmación), no se publica el fallo.
+    /// Por defecto, falso.
+    /// </summary>
+    Task<bool> YaResueltoAsync(SobreEvento original, CancellationToken ct) => Task.FromResult(false);
 }
 
 /// <summary>Error que no se arregla reintentando (petición inválida, datos imposibles...).</summary>

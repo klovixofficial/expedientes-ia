@@ -23,6 +23,7 @@ public sealed class OpcionesClasificador
 public sealed class ManejadorDocumentoRecibido(
     IClasificadorDocumentos clasificador,
     IPublicadorEventos publicador,
+    ILectorEventos lector,
     IOptions<OpcionesClasificador> opciones,
     TimeProvider reloj,
     ILogger<ManejadorDocumentoRecibido> logger) : IManejadorEvento<DocumentoRecibido>
@@ -53,7 +54,7 @@ public sealed class ManejadorDocumentoRecibido(
             clasificador.Nombre);
 
         var sobre = SobreEvento.Crear(
-            IdDeterminista.Desde(contexto.Sobre.Id, PropositoClasificado),
+            IdClasificado(contexto.Sobre),
             clasificado,
             contexto.Sobre.CorrelacionId,
             contexto.Sobre.Id,
@@ -64,6 +65,15 @@ public sealed class ManejadorDocumentoRecibido(
             "Documento {DocumentoId} clasificado como {Categoria} con confianza {Confianza:0.00} (umbral {Umbral:0.00}); revisión humana: {RequiereRevision}",
             evento.DocumentoId, resultado.Categoria, resultado.Confianza, umbral, requiereRevision);
     }
+
+    /// <summary>
+    /// Si el clasificado de este documento ya está en el buzón (se publicó y se perdió la confirmación),
+    /// el documento está resuelto y no debe aparecer también como fallido.
+    /// </summary>
+    public Task<bool> YaResueltoAsync(SobreEvento original, CancellationToken ct)
+        => lector.ExisteAsync(Temas.DocumentosClasificados, IdClasificado(original), ct);
+
+    private static Guid IdClasificado(SobreEvento original) => IdDeterminista.Desde(original.Id, PropositoClasificado);
 
     /// <summary>En vez del sobre genérico, deja un <see cref="ClasificacionFallida"/> con el Id del documento.</summary>
     public SobreEvento CrearSobreFallido(SobreEvento original, string motivo, int intentos, TimeProvider relojFallo)

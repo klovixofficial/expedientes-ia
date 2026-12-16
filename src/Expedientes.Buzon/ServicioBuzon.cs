@@ -37,6 +37,10 @@ public static class ServicioBuzon
         app.MapearSalud(Nombre);
         app.MapPost("/temas/{tema}/eventos", PublicarAsync);
         app.MapGet("/temas/{tema}/eventos", Leer);
+        app.MapGet("/temas/{tema}/eventos/{id:guid}", (string tema, Guid id, RegistroTemas registro)
+            => RegistroTemas.EsNombreValido(tema) && registro.BuscarPorId(tema, id) is { } evento
+                ? Results.Ok(evento)
+                : Results.NotFound());
         return app;
     }
 

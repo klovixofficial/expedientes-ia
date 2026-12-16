@@ -48,6 +48,10 @@ public sealed partial class RegistroTemas : IDisposable
             ? registro.Value.Leer(desde, max)
             : new RespuestaLectura([], desde);
 
+    /// <summary>Busca un evento por su Id; nulo si el tema o el evento no existen.</summary>
+    public EventoConOffset? BuscarPorId(string tema, Guid id)
+        => _temas.TryGetValue(tema, out var registro) ? registro.Value.BuscarPorId(id) : null;
+
     public void Dispose()
     {
         foreach (var registro in _temas.Values.Where(r => r.IsValueCreated))
@@ -83,7 +87,7 @@ internal sealed class RegistroTema : IDisposable
     private readonly SemaphoreSlim _escritura = new(1, 1);
     private readonly Lock _lectura = new();
 
-    // Solo se modifican con _escritura tomado; _eventos además con _lectura, para leer sin esperar al disco.
+    // Solo se modifican con _escritura tomado, y además con _lectura, para leer sin esperar al disco.
     private readonly List<SobreEvento> _eventos;
     private readonly Dictionary<Guid, long> _indicePorId;
 
@@ -201,14 +205,21 @@ internal sealed class RegistroTema : IDisposable
             lock (_lectura)
             {
                 _eventos.Add(sobre);
+                _indicePorId.Add(sobre.Id, offset);
             }
-
-            _indicePorId.Add(sobre.Id, offset);
             return new RespuestaPublicacion(offset, Duplicado: false);
         }
         finally
         {
             _escritura.Release();
+        }
+    }
+
+    public EventoConOffset? BuscarPorId(Guid id)
+    {
+        lock (_lectura)
+        {
+            return _indicePorId.TryGetValue(id, out var offset) ? new EventoConOffset(offset, _eventos[(int)offset]) : null;
         }
     }
 
