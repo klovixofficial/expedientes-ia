@@ -1,0 +1,173 @@
+using Expedientes.Contratos;
+using Expedientes.Mensajeria;
+using Expedientes.Pruebas.Infraestructura;
+using Microsoft.Extensions.Logging.Abstractions;
+
+namespace Expedientes.Pruebas;
+
+public sealed class PruebasConsumidor : IDisposable
+{
+    private const string Tema = "pruebas.consumidor";
+    private const string Nombre = "consumidor-de-prueba";
+    private readonly CarpetaTemporal _carpeta = new();
+    private readonly BuzonEnMemoria _buzon = new();
+
+    private static readonly OpcionesConsumidor Rapidas = new()
+    {
+        MaxIntentos = 3,
+        EsperaBase = TimeSpan.FromMilliseconds(5),
+        EsperaMaxima = TimeSpan.FromMilliseconds(20),
+        IntervaloSondeo = TimeSpan.FromMilliseconds(20),
+    };
+
+    public void Dispose() => _carpeta.Dispose();
+
+    [Fact]
+    public async Task Una_entrega_duplicada_se_procesa_una_sola_vez()
+    {
+        var manejador = new ManejadorDePrueba<DocumentoRecibido>();
+        var repetido = PruebasBuzon.NuevoSobre("repetido");
+        var ultimo = PruebasBuzon.NuevoSobre("ultimo");
+        // El broker entrega el mismo evento dos veces (algo que «al menos una vez» permite).
+        await PublicarAsync(repetido, repetido, ultimo);
+
+        var consumidor = Crear(manejador);
+        await consumidor.StartAsync(CancellationToken.None);
+        await Esperar.HastaQueAsync(async () => await OffsetGuardadoAsync() == 3, "dejar el offset tras los tres eventos");
+        await consumidor.StopAsync(CancellationToken.None);
+
+        Assert.Equal(1, manejador.Llamadas(repetido.Id));
+        Assert.Equal(1, manejador.Llamadas(ultimo.Id));
+    }
+
+    [Fact]
+    public async Task Tras_N_fallos_va_a_fallidos_con_el_motivo_y_el_offset_avanza()
+    {
+        var manejador = new ManejadorDePrueba<DocumentoRecibido>((evento, _) =>
+            evento.NombreFichero == "veneno.txt"
+                ? throw new InvalidOperationException("fallo simulado")
+                : Task.CompletedTask);
+        var malo = PruebasBuzon.NuevoSobre("veneno");
+        var bueno = PruebasBuzon.NuevoSobre("bueno");
+        await PublicarAsync(malo, bueno);
+
+        var consumidor = Crear(manejador);
+        await consumidor.StartAsync(CancellationToken.None);
+        await Esperar.HastaQueAsync(async () => await OffsetGuardadoAsync() == 2, "avanzar el offset más allá del fallido");
+        await consumidor.StopAsync(CancellationToken.None);
+
+        Assert.Equal(Rapidas.MaxIntentos, manejador.Llamadas(malo.Id));
+        var fallido = Assert.Single(_buzon.Eventos(Temas.Fallidos(Tema)));
+        var datos = fallido.LeerDatos<MensajeFallido>();
+        Assert.Equal(malo.Id, datos.Original.Id);
+        Assert.Equal(Rapidas.MaxIntentos, datos.Intentos);
+        Assert.Contains("fallo simulado", datos.Motivo, StringComparison.Ordinal);
+        Assert.Equal(malo.CorrelacionId, fallido.CorrelacionId);
+        Assert.Equal(malo.Id, fallido.CausacionId);
+        Assert.Equal(1, manejador.Llamadas(bueno.Id));
+    }
+
+    [Fact]
+    public async Task Un_error_no_reintentable_va_a_fallidos_al_primer_intento()
+    {
+        var manejador = new ManejadorDePrueba<DocumentoRecibido>((_, _) => throw new ErrorNoReintentableException("petición inválida"));
+        var sobre = PruebasBuzon.NuevoSobre("invalido");
+        await PublicarAsync(sobre);
+
+        var consumidor = Crear(manejador);
+        await consumidor.StartAsync(CancellationToken.None);
+        await Esperar.HastaQueAsync(() => _buzon.Eventos(Temas.Fallidos(Tema)).Count == 1, "desviar a fallidos");
+        await consumidor.StopAsync(CancellationToken.None);
+
+        Assert.Equal(1, manejador.Llamadas(sobre.Id));
+    }
+
+    [Fact]
+    public async Task Si_muere_antes_de_guardar_el_offset_al_reanudar_no_reprocesa()
+    {
+        var manejador = new ManejadorDePrueba<DocumentoRecibido>();
+        var primero = PruebasBuzon.NuevoSobre("primero");
+        await PublicarAsync(primero);
+
+        var antes = Crear(manejador);
+        await antes.StartAsync(CancellationToken.None);
+        await Esperar.HastaQueAsync(async () => await OffsetGuardadoAsync() == 1, "guardar el offset tras el primer evento");
+        await antes.StopAsync(CancellationToken.None);
+
+        // «Muerte» justo antes de guardar el offset: el Id ya consta como procesado, pero el
+        // offset en disco sigue siendo el anterior. Es exactamente el estado que quedaría.
+        await new AlmacenEstadoConsumidor(CarpetaEstado, Nombre, 100).GuardarOffsetAsync(0, CancellationToken.None);
+
+        var segundo = PruebasBuzon.NuevoSobre("segundo");
+        await PublicarAsync(segundo);
+        var despues = Crear(manejador);
+        await despues.StartAsync(CancellationToken.None);
+        await Esperar.HastaQueAsync(async () => await OffsetGuardadoAsync() == 2, "procesar el segundo evento tras reanudar");
+        await despues.StopAsync(CancellationToken.None);
+
+        Assert.Equal(1, manejador.Llamadas(primero.Id));
+        Assert.Equal(1, manejador.Llamadas(segundo.Id));
+    }
+
+    [Fact]
+    public async Task Con_el_buzon_caido_no_avanza_y_retoma_al_volver()
+    {
+        var manejador = new ManejadorDePrueba<DocumentoRecibido>();
+        var sobre = PruebasBuzon.NuevoSobre("espera");
+        await PublicarAsync(sobre);
+        _buzon.Caido = true;
+
+        var consumidor = Crear(manejador);
+        await consumidor.StartAsync(CancellationToken.None);
+        await Task.Delay(100);
+        Assert.Equal(0, manejador.Total);
+
+        _buzon.Caido = false;
+        await Esperar.HastaQueAsync(() => manejador.Llamadas(sobre.Id) == 1, "procesar al volver el buzón");
+        await consumidor.StopAsync(CancellationToken.None);
+    }
+
+    [Fact]
+    public async Task Ignora_los_eventos_de_otro_tipo_sin_bloquearse()
+    {
+        var manejador = new ManejadorDePrueba<DocumentoClasificado>();
+        await PublicarAsync(PruebasBuzon.NuevoSobre("de-otro-tipo"));
+
+        var consumidor = new ConsumidorEventos<DocumentoClasificado>(
+            Tema, Nombre, CarpetaEstado, manejador, _buzon, _buzon, Rapidas, TimeProvider.System,
+            NullLogger<ConsumidorEventos<DocumentoClasificado>>.Instance);
+        await consumidor.StartAsync(CancellationToken.None);
+        await Esperar.HastaQueAsync(async () => await OffsetGuardadoAsync() == 1, "pasar por encima del evento ajeno");
+        await consumidor.StopAsync(CancellationToken.None);
+
+        Assert.Equal(0, manejador.Total);
+        Assert.Empty(_buzon.Eventos(Temas.Fallidos(Tema)));
+    }
+
+    private string CarpetaEstado => _carpeta.Sub("estado");
+
+    private ConsumidorEventos<DocumentoRecibido> Crear(ManejadorDePrueba<DocumentoRecibido> manejador)
+        => new(Tema, Nombre, CarpetaEstado, manejador, _buzon, _buzon, Rapidas, TimeProvider.System,
+            NullLogger<ConsumidorEventos<DocumentoRecibido>>.Instance, new Random(42));
+
+    private async Task PublicarAsync(params SobreEvento[] sobres)
+    {
+        foreach (var sobre in sobres)
+        {
+            await _buzon.PublicarAsync(Tema, sobre, CancellationToken.None);
+        }
+    }
+
+    /// <summary>Lee el offset persistido como lo haría un proceso nuevo; -1 si el fichero está ocupado.</summary>
+    private async Task<long> OffsetGuardadoAsync()
+    {
+        try
+        {
+            return await new AlmacenEstadoConsumidor(CarpetaEstado, Nombre, 100).CargarAsync(CancellationToken.None);
+        }
+        catch (IOException)
+        {
+            return -1;
+        }
+    }
+}

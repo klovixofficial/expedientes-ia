@@ -1,0 +1,13 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/Expedientes.Avisos/Expedientes.Avisos.csproj" />
+    <Project Path="src/Expedientes.Buzon/Expedientes.Buzon.csproj" />
+    <Project Path="src/Expedientes.Clasificador/Expedientes.Clasificador.csproj" />
+    <Project Path="src/Expedientes.Contratos/Expedientes.Contratos.csproj" />
+    <Project Path="src/Expedientes.Ingesta/Expedientes.Ingesta.csproj" />
+    <Project Path="src/Expedientes.Mensajeria/Expedientes.Mensajeria.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/Expedientes.Pruebas/Expedientes.Pruebas.csproj" />
+  </Folder>
+</Solution>

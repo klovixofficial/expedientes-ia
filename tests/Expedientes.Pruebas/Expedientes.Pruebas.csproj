@@ -1,0 +1,30 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <IsPackable>false</IsPackable>
+    <IsTestProject>true</IsTestProject>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <FrameworkReference Include="Microsoft.AspNetCore.App" />
+  </ItemGroup>
+
+  <!-- Solo xunit y el SDK de pruebas: los dobles (HTTP, reloj, broker, logger) se escriben a mano. -->
+  <ItemGroup>
+    <PackageReference Include="Microsoft.NET.Test.Sdk" />
+    <PackageReference Include="xunit" />
+    <PackageReference Include="xunit.runner.visualstudio" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\..\src\Expedientes.Contratos\Expedientes.Contratos.csproj" />
+    <ProjectReference Include="..\..\src\Expedientes.Mensajeria\Expedientes.Mensajeria.csproj" />
+    <ProjectReference Include="..\..\src\Expedientes.Buzon\Expedientes.Buzon.csproj" />
+    <ProjectReference Include="..\..\src\Expedientes.Ingesta\Expedientes.Ingesta.csproj" />
+    <ProjectReference Include="..\..\src\Expedientes.Clasificador\Expedientes.Clasificador.csproj" />
+    <ProjectReference Include="..\..\src\Expedientes.Avisos\Expedientes.Avisos.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <Using Include="Xunit" />
+  </ItemGroup>
+</Project>
