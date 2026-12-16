@@ -16,6 +16,10 @@ public static class OpcionesJson
         opciones.PropertyNamingPolicy = JsonNamingPolicy.CamelCase;
         opciones.PropertyNameCaseInsensitive = true;
         opciones.DefaultIgnoreCondition = JsonIgnoreCondition.Never;
+        // Un nulo donde el contrato dice «no nulo», o un parámetro obligatorio que falta, es un
+        // error al leer, no un objeto a medias que explota más tarde lejos de su causa.
+        opciones.RespectNullableAnnotations = true;
+        opciones.RespectRequiredConstructorParameters = true;
         opciones.Converters.Add(new JsonStringEnumConverter(allowIntegerValues: false));
     }
 

@@ -83,6 +83,27 @@ public sealed class PruebasConsumidor : IDisposable
     }
 
     [Fact]
+    public async Task Un_nulo_donde_el_contrato_no_lo_admite_va_a_fallidos_al_primer_intento()
+    {
+        var manejador = new ManejadorDePrueba<DocumentoRecibido>();
+        var valido = PruebasBuzon.NuevoSobre("con-nulo");
+        var datos = System.Text.Json.Nodes.JsonNode.Parse(valido.Datos.GetRawText())!;
+        datos["nombreFichero"] = null;
+        var conNulo = valido with { Datos = System.Text.Json.JsonSerializer.SerializeToElement(datos) };
+        await PublicarAsync(conNulo);
+
+        var consumidor = Crear(manejador);
+        await consumidor.StartAsync(CancellationToken.None);
+        await Esperar.HastaQueAsync(async () => await OffsetGuardadoAsync() == 1, "resolver el evento con el nulo");
+        await consumidor.StopAsync(CancellationToken.None);
+
+        Assert.Equal(0, manejador.Total);
+        var fallido = Assert.Single(_buzon.Eventos(Temas.Fallidos(Tema))).LeerDatos<MensajeFallido>();
+        Assert.Equal(0, fallido.Intentos);
+        Assert.Contains("Datos ilegibles", fallido.Motivo, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public async Task Si_muere_antes_de_guardar_el_offset_al_reanudar_no_reprocesa()
     {
         var manejador = new ManejadorDePrueba<DocumentoRecibido>();

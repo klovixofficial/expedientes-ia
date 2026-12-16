@@ -32,7 +32,8 @@ public sealed class EstadoIngesta
 }
 
 /// <summary>Cuerpo de <c>POST /documentos</c>.</summary>
-public sealed record PeticionDocumento(string? NombreFichero, string? Texto);
+/// <remarks>Ambos opcionales para el deserializador: los valida <see cref="ValidadorDocumento"/> con mensajes por campo.</remarks>
+public sealed record PeticionDocumento(string? NombreFichero = null, string? Texto = null);
 
 /// <summary>Respuesta 202 de <c>POST /documentos</c>.</summary>
 public sealed record RespuestaAlta(Guid Id, EstadoDocumento Estado, Guid CorrelacionId);
