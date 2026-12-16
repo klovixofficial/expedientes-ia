@@ -49,6 +49,33 @@ public sealed class PruebasCarreras : IDisposable
         Assert.Equal(EstadoDocumento.Clasificado, almacen.Consultar(e => e.Documentos[id].Estado));
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Avisos_no_avisa_del_fallo_de_un_documento_que_ya_esta_clasificado(bool yaClasificado)
+    {
+        var buzon = new BuzonEnMemoria { Idempotente = true };
+        var idRecibido = Guid.NewGuid();
+        var documentoId = Guid.NewGuid();
+        if (yaClasificado)
+        {
+            var clasificado = SobreEvento.Crear(IdDeterminista.DelClasificado(idRecibido),
+                new DocumentoClasificado(documentoId, CategoriaDocumento.Factura, 0.9, CamposExtraidos.Vacios, "m", false, "reglas"),
+                Guid.NewGuid(), idRecibido, TimeProvider.System);
+            await buzon.PublicarAsync(Temas.DocumentosClasificados, clasificado, CancellationToken.None);
+        }
+
+        using var registro = new Expedientes.Avisos.RegistroAvisos(
+            new OpcionesServicio { CarpetaDatos = _carpeta.Ruta }, NullLogger<Expedientes.Avisos.RegistroAvisos>.Instance);
+        var manejador = new Expedientes.Avisos.AvisoClasificacionFallida(registro, buzon, TimeProvider.System,
+            NullLogger<Expedientes.Avisos.AvisoClasificacionFallida>.Instance);
+
+        await manejador.ManejarAsync(new ClasificacionFallida(documentoId, "se perdió la respuesta", 3, idRecibido),
+            new ContextoEvento(PruebasBuzon.NuevoSobre("f"), Temas.DocumentosRecibidosFallidos, 0, 1), CancellationToken.None);
+
+        Assert.Equal(yaClasificado ? 0 : 1, (await registro.LeerAsync(CancellationToken.None)).Count);
+    }
+
     [Fact]
     public async Task Si_el_clasificado_ya_se_publico_no_se_desvia_tambien_a_fallidos()
     {

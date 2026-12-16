@@ -31,6 +31,10 @@ public static class ServicioIngesta
             Temas.DocumentosRecibidosFallidos, "ingesta-proyeccion-fallidos");
         builder.Services.AgregarConsumidor<MensajeFallido, ProyeccionMensajesFallidos>(
             Temas.DocumentosRecibidosFallidos, "ingesta-proyeccion-mensajes-fallidos");
+        // Si no se pudo registrar una clasificación (o avisar de ella), el documento no puede quedarse
+        // en «Recibido» para siempre: se marca fallido, salvo que ya tenga un estado final.
+        builder.Services.AgregarConsumidor<MensajeFallido, ProyeccionMensajesFallidos>(
+            Temas.DocumentosClasificadosFallidos, "ingesta-proyeccion-clasificados-fallidos");
 
         var app = builder.Build();
         app.UseExceptionHandler();

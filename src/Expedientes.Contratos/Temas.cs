@@ -18,6 +18,15 @@ public static class Temas
     /// <summary>Cola de fallidos de <see cref="DocumentosRecibidos"/>.</summary>
     public const string DocumentosRecibidosFallidos = DocumentosRecibidos + SufijoFallidos;
 
+    /// <summary>Cola de fallidos de <see cref="DocumentosClasificados"/> (la llenan la proyección y los avisos).</summary>
+    public const string DocumentosClasificadosFallidos = DocumentosClasificados + SufijoFallidos;
+
+    /// <summary>Todas las colas de fallidos del sistema. Las consume el servicio de avisos.</summary>
+    public static IReadOnlyList<string> ColasDeFallidos { get; } = [DocumentosRecibidosFallidos, DocumentosClasificadosFallidos];
+
+    /// <summary>Indica si el tema es una cola de fallidos (y, por tanto, no tiene otra detrás).</summary>
+    public static bool EsColaDeFallidos(string tema) => tema.EndsWith(SufijoFallidos, StringComparison.Ordinal);
+
     /// <summary>Devuelve el nombre de la cola de fallidos de un tema.</summary>
     public static string Fallidos(string tema) => tema + SufijoFallidos;
 }

@@ -85,6 +85,27 @@ public sealed class PruebasExtremoAExtremo
         Assert.Equal(alta.CorrelacionId, aviso.CorrelacionId);
     }
 
+    [Fact]
+    public async Task Un_fallo_en_la_cola_de_clasificados_avisa_y_marca_el_documento()
+    {
+        await using var sistema = await SistemaEnProceso.ArrancarAsync(new ClasificadorBloqueado());
+        var (alta, _) = await sistema.EnviarAsync("factura-ejemplo.txt", Ejemplos.FacturaClara);
+
+        // Como si la proyección no hubiera podido registrar la clasificación de este documento.
+        var clasificado = SobreEvento.Crear(
+            new DocumentoClasificado(alta.Id, CategoriaDocumento.Factura, 0.9, CamposExtraidos.Vacios, "m", false, "reglas"),
+            alta.CorrelacionId, null, TimeProvider.System);
+        var fallido = SobreEvento.Crear(
+            new MensajeFallido(clasificado, "InvalidOperationException: disco lleno (simulado)", 3), alta.CorrelacionId, clasificado.Id, TimeProvider.System);
+        await sistema.PublicarEnBuzonAsync(Temas.DocumentosClasificadosFallidos, fallido);
+
+        var documento = await sistema.EsperarEstadoAsync(alta.Id, EstadoDocumento.Fallido);
+        var aviso = await sistema.EsperarAvisoAsync(alta.Id);
+
+        Assert.Contains("disco lleno", documento.Motivo, StringComparison.Ordinal);
+        Assert.Equal(TipoAviso.MensajeFallido, aviso.Tipo);
+    }
+
     [Theory]
     [InlineData("", "factura.txt", "texto")]
     [InlineData("   ", "factura.txt", "texto")]

@@ -111,6 +111,27 @@ public sealed class PruebasConsumidor : IDisposable
     }
 
     [Fact]
+    public async Task En_una_cola_de_fallidos_un_fallo_no_crea_otra_cola_detras_sino_que_la_detiene_con_error()
+    {
+        const string colaDeFallidos = "pruebas.consumidor.fallidos";
+        var sobre = PruebasBuzon.NuevoSobre("fallo-de-un-fallo");
+        await _buzon.PublicarAsync(colaDeFallidos, sobre, CancellationToken.None);
+        var manejador = new ManejadorDePrueba<DocumentoRecibido>((_, _) => throw new InvalidOperationException("no se puede avisar"));
+        var registro = new RegistroDePrueba<ConsumidorEventos<DocumentoRecibido>>();
+
+        var consumidor = new ConsumidorEventos<DocumentoRecibido>(colaDeFallidos, Nombre, CarpetaEstado, manejador, _buzon, _buzon,
+            Rapidas, TimeProvider.System, registro);
+        await consumidor.StartAsync(CancellationToken.None);
+        await Esperar.HastaQueAsync(() => registro.Entradas.Any(e => e.Nivel == Microsoft.Extensions.Logging.LogLevel.Error),
+            "dejar el error de cola detenida");
+        await consumidor.StopAsync(CancellationToken.None);
+
+        Assert.Empty(_buzon.Eventos(colaDeFallidos + Temas.SufijoFallidos));
+        Assert.Equal(0, await OffsetGuardadoAsync());
+        Assert.Contains(registro.Entradas, e => e.Mensaje.Contains("DETENIDA", StringComparison.Ordinal));
+    }
+
+    [Fact]
     public async Task Un_error_no_reintentable_va_a_fallidos_al_primer_intento()
     {
         var manejador = new ManejadorDePrueba<DocumentoRecibido>((_, _) => throw new ErrorNoReintentableException("petición inválida"));

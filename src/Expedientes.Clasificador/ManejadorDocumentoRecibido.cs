@@ -29,8 +29,6 @@ public sealed class ManejadorDocumentoRecibido(
     TimeProvider reloj,
     ILogger<ManejadorDocumentoRecibido> logger) : IManejadorEvento<DocumentoRecibido>
 {
-    private const string PropositoClasificado = "clasificado";
-
     public async Task ManejarAsync(DocumentoRecibido evento, ContextoEvento contexto, CancellationToken ct)
     {
         ResultadoClasificacion resultado;
@@ -91,7 +89,7 @@ public sealed class ManejadorDocumentoRecibido(
     public Task<bool> YaResueltoAsync(SobreEvento original, CancellationToken ct)
         => lector.ExisteAsync(Temas.DocumentosClasificados, IdClasificado(original), ct);
 
-    private static Guid IdClasificado(SobreEvento original) => IdDeterminista.Desde(original.Id, PropositoClasificado);
+    private static Guid IdClasificado(SobreEvento original) => IdDeterminista.DelClasificado(original.Id);
 
     /// <summary>En vez del sobre genérico, deja un <see cref="ClasificacionFallida"/> con el Id del documento.</summary>
     public SobreEvento CrearSobreFallido(SobreEvento original, string motivo, int intentos, TimeProvider relojFallo)

@@ -40,11 +40,26 @@ public sealed class AvisoMensajeFallido(RegistroAvisos registro, TimeProvider re
             reloj.GetUtcNow()), ct);
 }
 
-/// <summary>Avisa de cada documento cuya clasificación se dio por perdida.</summary>
-public sealed class AvisoClasificacionFallida(RegistroAvisos registro, TimeProvider reloj) : IManejadorEvento<ClasificacionFallida>
+/// <summary>
+/// Avisa de cada documento cuya clasificación se dio por perdida, salvo que el documento ya esté
+/// resuelto: si su <see cref="DocumentoClasificado"/> está en el buzón (se publicó y se perdió la
+/// confirmación), avisar de un fallo sería falso.
+/// </summary>
+public sealed class AvisoClasificacionFallida(
+    RegistroAvisos registro,
+    ILectorEventos lector,
+    TimeProvider reloj,
+    ILogger<AvisoClasificacionFallida> logger) : IManejadorEvento<ClasificacionFallida>
 {
-    public Task ManejarAsync(ClasificacionFallida evento, ContextoEvento contexto, CancellationToken ct)
-        => registro.RegistrarAsync(new Aviso(
+    public async Task ManejarAsync(ClasificacionFallida evento, ContextoEvento contexto, CancellationToken ct)
+    {
+        if (await lector.ExisteAsync(Temas.DocumentosClasificados, IdDeterminista.DelClasificado(evento.EventoOriginalId), ct))
+        {
+            logger.LogInformation("No se avisa del fallo del documento {DocumentoId}: ya está clasificado", evento.DocumentoId);
+            return;
+        }
+
+        await registro.RegistrarAsync(new Aviso(
             IdDeterminista.Desde(contexto.Sobre.Id, "aviso"),
             TipoAviso.ClasificacionFallida,
             evento.DocumentoId,
@@ -53,4 +68,5 @@ public sealed class AvisoClasificacionFallida(RegistroAvisos registro, TimeProvi
             null,
             null,
             reloj.GetUtcNow()), ct);
+    }
 }

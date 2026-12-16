@@ -10,6 +10,15 @@ namespace Expedientes.Contratos;
 /// </summary>
 public static class IdDeterminista
 {
+    /// <summary>Propósito del <see cref="DocumentoClasificado"/> derivado de un <see cref="DocumentoRecibido"/>.</summary>
+    public const string PropositoClasificado = "clasificado";
+
+    /// <summary>
+    /// Id del <see cref="DocumentoClasificado"/> que corresponde a un <see cref="DocumentoRecibido"/>.
+    /// Cualquiera puede comprobar en el buzón si ese documento ya se resolvió.
+    /// </summary>
+    public static Guid DelClasificado(Guid idDocumentoRecibido) => Desde(idDocumentoRecibido, PropositoClasificado);
+
     /// <summary>Id derivado de <paramref name="origen"/> para el <paramref name="proposito"/> indicado.</summary>
     public static Guid Desde(Guid origen, string proposito)
     {

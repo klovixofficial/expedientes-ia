@@ -110,6 +110,12 @@ public sealed class ConsumidorEventos<T> : BackgroundService where T : IEvento
             {
                 break;
             }
+            catch (ColaDetenidaException)
+            {
+                // Ya se dejó el error en el log. Se vuelve a intentar el mismo evento con calma:
+                // si el problema era pasajero, la cola sigue sola; si no, sigue detenida y avisando.
+                await EsperarSinLanzarAsync(_opciones.EsperaMaxima, stoppingToken);
+            }
             catch (Exception ex)
             {
                 // Buzón caído, disco lleno... No se avanza el offset: se reintentará el mismo evento.
@@ -151,7 +157,7 @@ public sealed class ConsumidorEventos<T> : BackgroundService where T : IEvento
             // Es nuestro tipo con una versión que no sabemos leer. Se desvía a fallidos con el sobre
             // entero (no se pierde: se puede reinyectar cuando haya un consumidor que la entienda)
             // en vez de parar la cola, que dejaría sin procesar todo lo demás por un solo productor.
-            await DesviarAFallidosAsync(sobre,
+            await ResolverFalloAsync(sobre,
                 $"Versión no soportada: {sobre.Tipo} v{sobre.Version} (este consumidor lee v{T.VersionEvento})", 0, ct);
             await _almacen.MarcarProcesadoAsync(sobre.Id, ct);
             return;
@@ -165,7 +171,7 @@ public sealed class ConsumidorEventos<T> : BackgroundService where T : IEvento
         catch (JsonException ex)
         {
             // Un mensaje ilegible no mejora reintentando («mensaje veneno»): directo a fallidos.
-            await DesviarAFallidosAsync(sobre, $"Datos ilegibles: {ex.Message}", 0, ct);
+            await ResolverFalloAsync(sobre, $"Datos ilegibles: {ex.Message}", 0, ct);
             await _almacen.MarcarProcesadoAsync(sobre.Id, ct);
             return;
         }
@@ -223,10 +229,27 @@ public sealed class ConsumidorEventos<T> : BackgroundService where T : IEvento
         }
         if (motivo is not null)
         {
-            await DesviarAFallidosAsync(sobre, motivo, intento, ct);
+            await ResolverFalloAsync(sobre, motivo, intento, ct);
         }
 
         await _almacen.MarcarProcesadoAsync(sobre.Id, ct);
+    }
+
+    /// <summary>
+    /// Qué hacer con un evento que no se pudo procesar. En un tema normal, a su cola de fallidos.
+    /// En una cola de fallidos NO hay otra detrás (nada de «.fallidos.fallidos»): se deja un error
+    /// en el log y la cola se detiene en ese evento hasta que alguien lo arregle.
+    /// </summary>
+    private Task ResolverFalloAsync(SobreEvento original, string motivo, int intentos, CancellationToken ct)
+    {
+        if (!Temas.EsColaDeFallidos(_tema))
+        {
+            return DesviarAFallidosAsync(original, motivo, intentos, ct);
+        }
+
+        _logger.LogError("Cola de fallidos {Tema} DETENIDA en el evento {EventoId} ({Tipo}): {Motivo}. Requiere intervención.",
+            _tema, original.Id, original.Tipo, motivo);
+        throw new ColaDetenidaException($"Cola {_tema} detenida en {original.Id}: {motivo}");
     }
 
     private async Task DesviarAFallidosAsync(SobreEvento original, string motivo, int intentos, CancellationToken ct)
@@ -287,5 +310,21 @@ public sealed class ConsumidorEventos<T> : BackgroundService where T : IEvento
         {
             // Parada ordenada: el bucle principal sale en la siguiente vuelta.
         }
+    }
+}
+
+/// <summary>Una cola de fallidos no pudo procesar un evento y se detiene en él.</summary>
+public sealed class ColaDetenidaException : Exception
+{
+    public ColaDetenidaException(string mensaje) : base(mensaje)
+    {
+    }
+
+    public ColaDetenidaException()
+    {
+    }
+
+    public ColaDetenidaException(string mensaje, Exception interna) : base(mensaje, interna)
+    {
     }
 }

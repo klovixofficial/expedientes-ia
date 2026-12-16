@@ -23,8 +23,11 @@ public static class ServicioAvisos
             Temas.DocumentosClasificados, "avisos-revision-humana");
         builder.Services.AgregarConsumidor<ClasificacionFallida, AvisoClasificacionFallida>(
             Temas.DocumentosRecibidosFallidos, "avisos-clasificacion-fallida");
-        builder.Services.AgregarConsumidor<MensajeFallido, AvisoMensajeFallido>(
-            Temas.DocumentosRecibidosFallidos, "avisos-mensaje-fallido");
+        // Todas las colas de fallidos del sistema: ningún fallo se queda sin que alguien lo vea.
+        foreach (var cola in Temas.ColasDeFallidos)
+        {
+            builder.Services.AgregarConsumidor<MensajeFallido, AvisoMensajeFallido>(cola, $"avisos-mensaje-fallido-{cola}");
+        }
 
         var app = builder.Build();
         app.UseExceptionHandler();
