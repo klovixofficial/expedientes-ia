@@ -1,40 +1,24 @@
 # Expedientes IA
 
-Muestra de arquitectura en **.NET 10**: microservicios dirigidos por eventos que clasifican
-documentos de una asesoría con un **agente de IA con herramientas**, con humano en el bucle para
-lo dudoso.
+[![CI](https://github.com/klovixofficial/expedientes-ia/actions/workflows/ci.yml/badge.svg)](https://github.com/klovixofficial/expedientes-ia/actions/workflows/ci.yml)
 
-> **Es una muestra, no un producto.** Existe para enseñar cómo resuelvo los problemas de fondo
-> de un sistema distribuido con IA: entrega fiable de eventos, idempotencia, fallos parciales,
-> un agente con uso de herramientas acotado, validación de lo que devuelve un modelo y defensa
-> contra la inyección de prompts. Todos los datos de ejemplo (clientes, NIF, plazos) son ficticios.
+Microservicios en .NET 10 que reciben los documentos de una asesoría, los clasifican con un
+**agente de IA con herramientas** y mandan lo dudoso a una persona.
 
-## Qué hace
+## En 30 segundos
 
-Una asesoría recibe documentos (facturas, nóminas, notificaciones de Hacienda o de la Seguridad
-Social, contratos…). El sistema:
-
-1. acepta el documento por una API y responde enseguida (`202 Accepted`);
-2. un agente lo clasifica, extrae datos (NIF, importe, fecha, organismo) y **usa herramientas**:
-   busca al cliente por su NIF, consulta la fecha límite de respuesta y, si algo no cuadra,
-   pide revisión humana;
-3. si la confianza no llega al umbral, o el agente lo pidió, el documento va a **revisión humana**
-   y se genera un aviso;
-4. si la clasificación falla una y otra vez, el documento queda **fallido** y también se avisa.
-
-## Arquitectura
-
-Cuatro procesos independientes, cada uno con su puerto y su carpeta de datos, que solo se
-hablan a través de eventos:
-
-| Proyecto | Tipo | Papel |
-|---|---|---|
-| `Expedientes.Contratos` | biblioteca | Eventos versionados (`record`), sobre común y nombres de temas. |
-| `Expedientes.Mensajeria` | biblioteca | Cliente del buzón, consumidor con reintentos e idempotencia, bandeja de salida, ficheros de solo añadir, convenciones de hospedaje. |
-| `Expedientes.Buzon` | proceso (5100) | Broker propio: un log JSONL de solo añadir por tema, al estilo de un Kafka mínimo. |
-| `Expedientes.Ingesta` | proceso (5101) | API `POST /documentos` y `GET /documentos/{id}`; el estado sale de una proyección de eventos. |
-| `Expedientes.Clasificador` | proceso (5102) | Consume documentos recibidos; los clasifica el agente con Claude o, sin clave, unas reglas que usan las mismas herramientas. |
-| `Expedientes.Avisos` | proceso (5103) | Deja en log y en `avisos.jsonl` lo que necesita a una persona. |
+- **.NET 10** con ASP.NET Core (API mínimas), BackgroundService, HttpClient y System.Text.Json;
+  ningún paquete NuGet en producción y los avisos del compilador tratados como errores.
+- **Microservicios dirigidos por eventos**: cuatro procesos que solo se hablan a través de un broker
+  propio (log de solo añadir por tema, offsets e idempotencia por Id), sustituible por Kafka o RabbitMQ.
+- **Agente Claude con herramientas** (	ool_use): lista cerrada, argumentos comprobados contra el
+  propio documento, topes de vueltas y de llamadas, y salida estructurada validada. El cliente y el
+  plazo los pone el código, no el modelo.
+- **Entrega «al menos una vez»** con idempotencia, bandeja de salida (*outbox*) y colas de fallidos:
+  un evento ni se pierde ni produce dos veces el mismo efecto.
+- **Pruebas de fallos (caos controlado)**: broker caído, proceso que muere antes de guardar el offset,
+  líneas cortadas en disco, respuestas perdidas, API con 429 y 500, textos hostiles. Con dobles
+  escritos a mano, sin red y sin clave.
 
 ```mermaid
 flowchart LR
@@ -75,6 +59,60 @@ flowchart LR
     C -- "si requiere revisión" --> AVI
     F --> AVI
 ```
+
+## Probarlo en 1 minuto
+
+`powershell
+.\ejecutar.ps1   # compila y levanta los cuatro procesos (sin IA: reglas con las mismas herramientas)
+.\demo.ps1       # envía tres documentos de ejemplo y enseña estado, cliente, plazo, herramientas y avisos
+`
+
+Para parar: `.\ejecutar.ps1 -Detener`. Solo las pruebas, en cualquier sistema: `dotnet test`.
+La salida real de la demo y el recorrido de un documento por los cuatro procesos están en
+[docs/demo.md](docs/demo.md).
+
+## Decisiones de arquitectura
+
+Registros cortos (contexto, decisión, alternativas y consecuencias) en [docs/decisiones](docs/decisiones):
+
+1. [Broker propio frente a RabbitMQ o Kafka](docs/decisiones/0001-broker-propio.md)
+2. [Entrega al menos una vez con idempotencia](docs/decisiones/0002-al-menos-una-vez-e-idempotencia.md)
+3. [Bandeja de salida](docs/decisiones/0003-bandeja-de-salida.md)
+4. [Agente con lista cerrada de herramientas y el código como autoridad](docs/decisiones/0004-agente-con-lista-cerrada.md)
+5. [Salida estructurada y validación estricta](docs/decisiones/0005-salida-estructurada-y-validacion.md)
+
+---
+
+> **Es una muestra, no un producto.** Existe para enseñar cómo resuelvo los problemas de fondo
+> de un sistema distribuido con IA: entrega fiable de eventos, idempotencia, fallos parciales,
+> un agente con uso de herramientas acotado, validación de lo que devuelve un modelo y defensa
+> contra la inyección de prompts. Todos los datos de ejemplo (clientes, NIF, plazos) son ficticios.
+## Qué hace
+
+Una asesoría recibe documentos (facturas, nóminas, notificaciones de Hacienda o de la Seguridad
+Social, contratos…). El sistema:
+
+1. acepta el documento por una API y responde enseguida (`202 Accepted`);
+2. un agente lo clasifica, extrae datos (NIF, importe, fecha, organismo) y **usa herramientas**:
+   busca al cliente por su NIF, consulta la fecha límite de respuesta y, si algo no cuadra,
+   pide revisión humana;
+3. si la confianza no llega al umbral, o el agente lo pidió, el documento va a **revisión humana**
+   y se genera un aviso;
+4. si la clasificación falla una y otra vez, el documento queda **fallido** y también se avisa.
+
+## Arquitectura
+
+Cuatro procesos independientes, cada uno con su puerto y su carpeta de datos, que solo se
+hablan a través de eventos:
+
+| Proyecto | Tipo | Papel |
+|---|---|---|
+| `Expedientes.Contratos` | biblioteca | Eventos versionados (`record`), sobre común y nombres de temas. |
+| `Expedientes.Mensajeria` | biblioteca | Cliente del buzón, consumidor con reintentos e idempotencia, bandeja de salida, ficheros de solo añadir, convenciones de hospedaje. |
+| `Expedientes.Buzon` | proceso (5100) | Broker propio: un log JSONL de solo añadir por tema, al estilo de un Kafka mínimo. |
+| `Expedientes.Ingesta` | proceso (5101) | API `POST /documentos` y `GET /documentos/{id}`; el estado sale de una proyección de eventos. |
+| `Expedientes.Clasificador` | proceso (5102) | Consume documentos recibidos; los clasifica el agente con Claude o, sin clave, unas reglas que usan las mismas herramientas. |
+| `Expedientes.Avisos` | proceso (5103) | Deja en log y en `avisos.jsonl` lo que necesita a una persona. |
 
 Todos los eventos viajan en el mismo sobre:
 `Id`, `Tipo`, `Version`, `CorrelacionId`, `CausacionId`, `OcurridoUtc` (UTC) y `Datos`.
@@ -288,12 +326,12 @@ Ninguna prueba llama a la API real: la configuración de prueba vacía `ANTHROPI
 | Área | Qué se comprueba |
 |---|---|
 | Buzón | Idempotencia por Id, lectura por offset, reinicio, última línea cortada (y aviso), corrupción en medio, reapertura de un tema tras un fallo, 50 publicaciones concurrentes sin offsets repetidos, nombres de tema peligrosos. |
-| Consumidor | Duplicado procesado una vez; tras N fallos a fallidos con el motivo y el offset avanza; error no reintentable; nulo inválido; versión desconocida; otro tipo ignorado con constancia; presupuesto de tiempo agotado; «muerte» antes de guardar el offset; buzón caído. |
-| Persistencia | Bandeja de salida con el broker caído; cambio que falla sin dejar nada; `avisos.jsonl` y registro de Ids con línea cortada; compactación del registro de Ids. |
-| Carreras | La clasificación gana a un fallo en cualquier orden; no se desvía a fallidos lo ya publicado. |
-| Agente | Varias vueltas con `tool_use`; herramienta inexistente y argumentos no válidos rechazados; topes de vueltas y de llamadas; revisión pedida; salida final rota o inventada; validación estricta; `429` con `retry-after`; `500` hasta agotar; `400`, negativa y `max_tokens` definitivos; tiempo agotado; texto hostil que no cambia ni instrucciones ni herramientas. |
+| Consumidor | Duplicado procesado una vez; tras N fallos a fallidos con el motivo y el offset avanza; error no reintentable; nulo inválido; versión desconocida; otro tipo ignorado con constancia; presupuesto agotado con el error real; una cola de fallidos que falla se detiene sin encadenar otra; «muerte» antes de guardar el offset; buzón caído. |
+| Persistencia | Bandeja de salida con el broker caído; cambio que falla sin dejar nada; `avisos.jsonl` y registro de Ids con línea cortada; línea corrupta en medio del registro de Ids; compactación. |
+| Carreras | La clasificación gana a un fallo en cualquier orden; no se desvía a fallidos lo ya publicado (la prueba falla si se rompe esa comprobación); no se avisa del fallo de un documento ya clasificado; la traza se compara por contenido. |
+| Agente | Varias vueltas con `tool_use`; herramienta inexistente y argumentos no válidos rechazados; NIF que no está en el documento rechazado; dos clientes o ninguno → revisión forzada; plazo con fecha ajena o de otra categoría descartado; topes de vueltas y de llamadas; salida final rota o inventada; validación estricta; `429` con `retry-after`; `500` hasta agotar; `400`, negativa, `max_tokens` y `stop_reason` desconocido definitivos; tiempo agotado; presupuesto coherente; texto hostil que no cambia ni instrucciones ni herramientas. |
 | Reglas | Las cinco categorías, ambiguo, sin indicios, extracción de campos, letra de control del DNI/NIE y uso de las herramientas. |
-| Extremo a extremo | Los cuatro procesos en Kestrel con puertos libres: documento claro → `Clasificado` con cliente y traza; ambiguo → `EnRevisionHumana` con aviso y el mismo `CorrelacionId`; clasificador que siempre falla → `Fallido` con aviso; un `MensajeFallido` genérico llega a la proyección y a los avisos; validación de la API. |
+| Extremo a extremo | Los cuatro procesos en Kestrel con puertos libres: documento claro → `Clasificado` con cliente y traza; ambiguo → `EnRevisionHumana` con aviso, su motivo verdadero y el mismo `CorrelacionId`; clasificador que siempre falla → `Fallido` con aviso; un `MensajeFallido` en cualquiera de las dos colas de fallidos llega a la proyección y a los avisos; validación de la API. |
 
 Las esperas de las pruebas son con plazo y sondeo, nunca pausas fijas largas. Cada servicio expone
 un método estático `Construir(args, personalizar)` que usan tanto su `Program.cs` como las pruebas,
