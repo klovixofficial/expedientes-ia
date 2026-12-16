@@ -189,7 +189,9 @@ public sealed class AgenteClaude : IClasificadorDocumentos
                         $"La respuesta del modelo quedó cortada (max_tokens = {_opciones.MaxTokens}).", reintentable: false);
 
                 default:
-                    throw new ErrorClasificacionException($"stop_reason inesperado: «{motivoParada}».", reintentable: true);
+                    // model_context_window_exceeded, pause_turn (no usamos herramientas de servidor) o
+                    // cualquier valor nuevo: no sabemos tratarlo, y repetir no lo arregla. Definitivo.
+                    throw new ErrorClasificacionException($"stop_reason no admitido: «{motivoParada}».", reintentable: false);
             }
         }
 
@@ -282,8 +284,8 @@ public sealed class AgenteClaude : IClasificadorDocumentos
             peticion.Headers.Add("x-api-key", _claveApi);
             peticion.Headers.Add("anthropic-version", VersionApi);
 
-            using var limite = CancellationTokenSource.CreateLinkedTokenSource(ct);
-            limite.CancelAfter(_opciones.TiempoMaximoPorLlamada);
+            using var plazo = new CancellationTokenSource(_opciones.TiempoMaximoPorLlamada, _reloj);
+            using var limite = CancellationTokenSource.CreateLinkedTokenSource(ct, plazo.Token);
 
             try
             {

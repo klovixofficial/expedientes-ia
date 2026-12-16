@@ -70,9 +70,20 @@ public static class AnexoJsonl
         linea.CopyTo(bytes);
         bytes[^1] = (byte)'\n';
 
-        await using var fichero = new FileStream(ruta, FileMode.Append, FileAccess.Write, FileShare.Read);
-        // Sin cancelación: una línea empezada se termina.
-        await fichero.WriteAsync(bytes, CancellationToken.None);
-        fichero.Flush(flushToDisk: true);
+        await using var fichero = new FileStream(ruta, FileMode.OpenOrCreate, FileAccess.Write, FileShare.Read);
+        var inicio = fichero.Seek(0, SeekOrigin.End);
+        try
+        {
+            // Sin cancelación: una línea empezada se termina.
+            await fichero.WriteAsync(bytes, CancellationToken.None);
+            fichero.Flush(flushToDisk: true);
+        }
+        catch
+        {
+            // Disco lleno o similar: se deshace lo escrito a medias, como en el buzón, para no
+            // dejar una línea rota delante de la siguiente. El error sube.
+            fichero.SetLength(inicio);
+            throw;
+        }
     }
 }

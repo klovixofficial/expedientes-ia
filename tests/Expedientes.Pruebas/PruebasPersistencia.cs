@@ -69,6 +69,21 @@ public sealed class PruebasPersistencia : IDisposable
         Assert.Equal(3, File.ReadAllLines(_carpeta.Sub("cortado.procesados.log")).Length);
     }
 
+    [Fact]
+    public async Task Una_linea_corrupta_en_medio_del_registro_de_Ids_se_salta_y_se_avisa()
+    {
+        var a = Guid.NewGuid();
+        var b = Guid.NewGuid();
+        await File.WriteAllTextAsync(_carpeta.Sub("corrupto.procesados.log"), $"{a:N}\nbasura\n{b:N}\n");
+        var log = new RegistroDePrueba<AlmacenEstadoConsumidor>();
+
+        var almacen = new AlmacenEstadoConsumidor(_carpeta.Ruta, "corrupto", maxIdsRecordados: 100, log);
+        await almacen.CargarAsync(CancellationToken.None);
+
+        Assert.True(almacen.YaProcesado(a) && almacen.YaProcesado(b));
+        Assert.Contains(log.Entradas, e => e.Nivel == LogLevel.Warning && e.Mensaje.Contains("Línea no válida", StringComparison.Ordinal));
+    }
+
     private static Aviso NuevoAviso() => new(
         Guid.NewGuid(), TipoAviso.RevisionHumana, Guid.NewGuid(), Guid.NewGuid(), "motivo", null, null, DateTimeOffset.UnixEpoch);
 }

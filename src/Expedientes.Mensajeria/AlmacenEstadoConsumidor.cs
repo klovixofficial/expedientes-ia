@@ -70,7 +70,11 @@ public sealed class AlmacenEstadoConsumidor
             {
                 if (!Guid.TryParseExact(linea, "N", out var id))
                 {
-                    throw new InvalidDataException($"Línea no válida en «{_rutaLog}»: «{linea}».");
+                    // Una línea corrupta no debe tumbar el consumidor: se avisa y se salta. Lo peor que
+                    // pasa es que ese Id no conste y, si se relee su evento, se procese otra vez
+                    // (lo que «al menos una vez» ya admite).
+                    _logger.LogWarning("Línea no válida en {Fichero}; se salta: {Linea}", _rutaLog, linea.Length > 40 ? linea[..40] : linea);
+                    continue;
                 }
 
                 Recordar(id);

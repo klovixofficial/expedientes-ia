@@ -172,8 +172,8 @@ public sealed class ConsumidorEventos<T> : BackgroundService where T : IEvento
 
         // Presupuesto de tiempo por mensaje: suma intentos y esperas. Un mensaje no puede tener
         // parada la cola más de esto; al agotarse, va a fallidos como cualquier otro fallo.
-        using var presupuesto = CancellationTokenSource.CreateLinkedTokenSource(ct);
-        presupuesto.CancelAfter(_opciones.PresupuestoPorMensaje);
+        using var plazo = new CancellationTokenSource(_opciones.PresupuestoPorMensaje, _reloj);
+        using var presupuesto = CancellationTokenSource.CreateLinkedTokenSource(ct, plazo.Token);
 
         string? motivo = null;
         var intento = 1;

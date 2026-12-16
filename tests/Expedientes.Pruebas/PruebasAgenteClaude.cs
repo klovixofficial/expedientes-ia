@@ -236,7 +236,9 @@ public sealed class PruebasAgenteClaude
     [Theory]
     [InlineData("refusal")]
     [InlineData("max_tokens")]
-    public async Task Una_negativa_o_una_respuesta_cortada_son_definitivas(string motivoParada)
+    [InlineData("model_context_window_exceeded")]
+    [InlineData("un_valor_nuevo")]
+    public async Task Una_negativa_una_respuesta_cortada_o_un_stop_reason_desconocido_son_definitivos(string motivoParada)
     {
         _http.Responder(HttpStatusCode.OK, $$"""{"content":[{"type":"thinking","thinking":""}],"stop_reason":"{{motivoParada}}"}""");
 
@@ -292,18 +294,17 @@ public sealed class PruebasAgenteClaude
     }
 
     private AgenteClaude Crear(int maxReintentos = 3, TimeSpan? tiempoMaximo = null, int maxVueltas = 6, int maxLlamadas = 8)
-        => new(
-            new FabricaHttpFalsa(_http),
-            ClaveFalsa,
-            new OpcionesClaude
-            {
-                MaxReintentos = maxReintentos,
-                TiempoMaximoPorLlamada = tiempoMaximo ?? TimeSpan.FromSeconds(5),
-                MaxVueltas = maxVueltas,
-                MaxLlamadasHerramientas = maxLlamadas,
-            },
-            _reloj,
-            NullLogger<AgenteClaude>.Instance);
+    {
+        var opciones = new OpcionesClaude
+        {
+            MaxReintentos = maxReintentos,
+            TiempoMaximoPorLlamada = tiempoMaximo ?? TimeSpan.FromSeconds(5),
+            MaxVueltas = maxVueltas,
+            MaxLlamadasHerramientas = maxLlamadas,
+        };
+        _reloj.NoAcelerar = opciones.TiempoMaximoPorLlamada;
+        return new AgenteClaude(new FabricaHttpFalsa(_http), ClaveFalsa, opciones, _reloj, NullLogger<AgenteClaude>.Instance);
+    }
 
     /// <summary>Respuesta final de la API: un bloque de texto con la salida del modelo.</summary>
     private static string Final(string textoDelModelo) => new JsonObject
