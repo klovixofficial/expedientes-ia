@@ -1,0 +1,7 @@
+bin/
+obj/
+datos/
+TestResults/
+*.user
+.vs/
+.vscode/
