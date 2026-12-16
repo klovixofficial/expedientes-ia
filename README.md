@@ -7,11 +7,11 @@ Microservicios en .NET 10 que reciben los documentos de una asesoría, los clasi
 
 ## En 30 segundos
 
-- **.NET 10** con ASP.NET Core (API mínimas), BackgroundService, HttpClient y System.Text.Json;
+- **.NET 10** con ASP.NET Core (API mínimas), `BackgroundService`, `HttpClient` y `System.Text.Json`;
   ningún paquete NuGet en producción y los avisos del compilador tratados como errores.
 - **Microservicios dirigidos por eventos**: cuatro procesos que solo se hablan a través de un broker
   propio (log de solo añadir por tema, offsets e idempotencia por Id), sustituible por Kafka o RabbitMQ.
-- **Agente Claude con herramientas** (	ool_use): lista cerrada, argumentos comprobados contra el
+- **Agente Claude con herramientas** (`tool_use`): lista cerrada, argumentos comprobados contra el
   propio documento, topes de vueltas y de llamadas, y salida estructurada validada. El cliente y el
   plazo los pone el código, no el modelo.
 - **Entrega «al menos una vez»** con idempotencia, bandeja de salida (*outbox*) y colas de fallidos:
@@ -37,6 +37,7 @@ flowchart LR
         R[[documentos.recibidos]]
         C[[documentos.clasificados]]
         F[[documentos.recibidos.fallidos]]
+        FC[[documentos.clasificados.fallidos]]
     end
 
     subgraph CLA[Clasificador]
@@ -58,14 +59,18 @@ flowchart LR
     F --> Proyeccion
     C -- "si requiere revisión" --> AVI
     F --> AVI
+    Proyeccion -. "si falla al registrar" .-> FC
+    AVI -. "si falla al avisar" .-> FC
+    FC -- "marca Fallido si no hay estado final" --> Proyeccion
+    FC --> AVI
 ```
 
 ## Probarlo en 1 minuto
 
-`powershell
+```powershell
 .\ejecutar.ps1   # compila y levanta los cuatro procesos (sin IA: reglas con las mismas herramientas)
 .\demo.ps1       # envía tres documentos de ejemplo y enseña estado, cliente, plazo, herramientas y avisos
-`
+```
 
 Para parar: `.\ejecutar.ps1 -Detener`. Solo las pruebas, en cualquier sistema: `dotnet test`.
 La salida real de la demo y el recorrido de un documento por los cuatro procesos están en
