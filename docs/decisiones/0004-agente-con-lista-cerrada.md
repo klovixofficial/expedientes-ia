@@ -12,13 +12,14 @@ manipular al modelo, y el modelo puede equivocarse o inventar datos.
 
 - **Lista cerrada** de tres herramientas locales, deterministas y sin red: `buscar_cliente_por_nif`,
   `consultar_plazo` y `pedir_revision_humana`. Cualquier otro nombre se rechaza sin ejecutar nada.
-- **Argumentos comprobados contra el documento**: el NIF tiene que aparecer en el texto y la fecha
-  tiene que ser del documento o la de recepción. Lo rechazado vuelve al modelo como error y queda en
-  la traza.
+- **Argumentos comprobados contra el documento**: un NIF que no aparece en el documento se rechaza, y
+  la fecha tiene que ser del documento o la de recepción. Lo rechazado vuelve al modelo como error y
+  queda en la traza.
 - **Topes** de vueltas y de llamadas; al pasarlos, fallo controlado y sin reintento.
 - **El código decide**: el cliente y la fecha límite del resultado salen de lo que ejecutaron las
   herramientas, no del texto final del modelo. Al cerrar, el código fuerza la revisión humana si hay
-  varios clientes, ninguno, un plazo que no encaja con la categoría o una petición del agente.
+  varios clientes, ninguno, un NIF en el texto que nadie buscó, un plazo que no encaja con la
+  categoría o una petición del agente.
 - Sin clave de API, unas reglas fijas recorren las **mismas** herramientas, con las mismas garantías.
 
 ## Alternativas
@@ -29,7 +30,12 @@ manipular al modelo, y el modelo puede equivocarse o inventar datos.
 
 ## Consecuencias
 
-- Lo peor que consigue un texto malicioso es una categoría equivocada que pasa por revisión.
+- Un texto malicioso no puede ejecutar nada fuera de la lista ni consultar un NIF que no esté en el
+  documento. **No está garantizado** que acabe en revisión: si escribe el NIF de un cliente real del
+  catálogo y es el único, el documento se asigna a ese cliente y el código no tiene motivo para
+  forzar la revisión (solo la habrá si el modelo detecta el intento, si la confianza es baja o si
+  aparece otro cliente). En producción se cruzaría el cliente con el remitente o el canal de entrada
+  y se revisaría por muestreo también lo que pasa sin revisión.
 - Las garantías se prueban sin modelo, con un servidor HTTP falso que simula la API.
 - Que la categoría y los campos sean correctos no lo garantizan las herramientas: lo cubren la
   validación, el umbral y la revisión humana.

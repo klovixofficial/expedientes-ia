@@ -126,8 +126,12 @@ El `CorrelacionId` nace en la petición HTTP (o se toma de la cabecera `X-Correl
 en el ámbito de log de **cada línea que trata una petición o un evento** en los cuatro procesos
 (ingesta, repetidor, buzón, consumidores, herramientas del agente). Los errores de un lote entero
 del consumidor, que no pertenecen a un documento, llevan en su lugar el consumidor, el tema y el offset.
-En los niveles `Information` y superiores no se escriben NIF, nombres ni nombres de fichero: el detalle
-de las herramientas va en `Debug`, y los NIF que aparecen en motivos van enmascarados (`B0000****`).
+En los niveles `Information` y superiores no se escriben a propósito NIF, nombres ni nombres de fichero:
+el detalle de las herramientas va en `Debug`. Los motivos que sí se registran (los de la revisión, el
+texto libre del modelo y lo que pide `pedir_revision_humana`) pasan por un filtro que enmascara todo
+lo que tenga forma de NIF, NIE o CIF (`B0000****`). Es un filtro por patrón: un nombre de persona
+escrito por el modelo en su motivo no se detecta. El NIF extraído (`campos.nif`) se guarda completo
+en los eventos y en el estado, porque es un dato del expediente, pero no se escribe en el log.
 
 ## El agente
 
@@ -146,15 +150,22 @@ de las herramientas va en `Debug`, y los NIF que aparecen en motivos van enmasca
   vueltas y de llamadas a herramientas: al pasarlos, fallo controlado y no reintentable.
 - **Lo que se garantiza en el código** (no en las instrucciones al modelo):
   - `buscar_cliente_por_nif` solo acepta un NIF que aparece en el texto del documento (comparado sin
-    espacios, guiones ni puntos y en mayúsculas). Un NIF inventado o inyectado se rechaza y queda en la traza.
+    espacios, guiones ni puntos y en mayúsculas). Un NIF que no aparece en el documento se rechaza y
+    queda en la traza.
   - `consultar_plazo` solo acepta la fecha de recepción o una fecha que aparece en el documento, y el
     plazo solo se conserva si el trámite es de la categoría final (Hacienda o Seguridad Social).
   - Al cerrar, el código fuerza la revisión humana si hay varios clientes distintos, si hay un NIF y
-    ningún cliente, si el plazo no encaja con la categoría o si el agente la pidió.
+    ningún cliente, si el texto trae un NIF que nadie buscó, si el plazo no encaja con la categoría o
+    si el agente la pidió.
   - El cliente y la fecha límite del evento `DocumentoClasificado` salen de esas ejecuciones, nunca del
     texto final del modelo. El evento lleva además la traza de herramientas y el motivo verdadero de
     la revisión (umbral, petición del agente, cliente no encontrado…), que es el que ve la persona.
-- **Lo que NO se garantiza:** que la categoría o los campos extraídos sean correctos; eso lo cubren
+- **Lo que NO se garantiza:** que un texto hostil acabe en revisión. Si el documento contiene un NIF
+  que existe en el catálogo (el de un cliente real escrito en el texto para suplantarlo) y es el único,
+  la herramienta lo acepta y el código no tiene motivo para forzar la revisión; solo la pedirá si el
+  modelo detecta el intento o si aparece un segundo cliente. En producción cruzaría el cliente con el
+  remitente o el canal por el que llegó el documento y revisaría una muestra de lo que pasa sin revisión.
+- **Tampoco se garantiza** que la categoría o los campos extraídos sean correctos; eso lo cubren
   la validación, el umbral y la revisión humana, no las herramientas.
 - **Salida estructurada, herramientas estrictas y razonamiento en la misma llamada.** La guía de la API
   de Claude que se consultó documenta la salida estructurada (`output_config.format`) y las
@@ -286,11 +297,17 @@ Varias capas, ninguna suficiente por sí sola:
 2. El documento va en el mensaje de usuario, dentro de `<documento>`, con sus `<` y `>` escapados:
    no puede cerrar la etiqueta ni fingir otra. El prompt dice que ese contenido son datos y que un
    texto que da órdenes es motivo de revisión.
-3. Las herramientas son una lista cerrada, solo leen catálogos locales y validan sus argumentos.
+3. Las herramientas son una lista cerrada, solo leen catálogos locales y validan sus argumentos; un
+   NIF que no aparece en el documento se rechaza.
 4. Los datos que importan los pone el código que ejecuta las herramientas, y la salida se valida.
 5. Lo dudoso lo revisa una persona.
 
-Lo peor que consigue un texto malicioso es una categoría equivocada que pasa por revisión.
+Un texto malicioso no puede ejecutar nada fuera de la lista ni consultar un NIF que no esté en el
+documento. Lo que **sí** puede conseguir es una categoría equivocada o, si escribe en el texto el NIF
+de un cliente real del catálogo, que el documento se asigne a ese cliente sin que el código fuerce la
+revisión (solo la habrá si el modelo detecta el intento, si la confianza es baja o si aparece otro
+cliente). Para producción: cruzar el cliente con el remitente o el canal de entrada, y revisar por
+muestreo también lo que pasa sin revisión.
 
 ## Cómo ejecutarlo
 
