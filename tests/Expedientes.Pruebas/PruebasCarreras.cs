@@ -73,7 +73,7 @@ public sealed class PruebasCarreras : IDisposable
         {
             try
             {
-                return await new AlmacenEstadoConsumidor(_carpeta.Sub("estado"), "carrera", 100).CargarAsync(CancellationToken.None) == 1;
+                return await AlmacenEstadoConsumidor.LeerOffsetGuardadoAsync(_carpeta.Sub("estado"), "carrera", CancellationToken.None) == 1;
             }
             catch (IOException)
             {

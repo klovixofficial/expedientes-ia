@@ -77,7 +77,7 @@ public sealed class ConsumidorEventos<T> : BackgroundService where T : IEvento
         _reloj = reloj;
         _logger = logger;
         _azar = azar ?? Random.Shared;
-        _almacen = new AlmacenEstadoConsumidor(carpetaEstado, nombreConsumidor, opciones.MaxIdsRecordados);
+        _almacen = new AlmacenEstadoConsumidor(carpetaEstado, nombreConsumidor, opciones.MaxIdsRecordados, logger);
     }
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)

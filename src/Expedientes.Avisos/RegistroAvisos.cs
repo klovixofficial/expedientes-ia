@@ -40,17 +40,17 @@ public sealed class RegistroAvisos : IDisposable
         ArgumentNullException.ThrowIfNull(servicio);
         _ruta = Path.Combine(servicio.CarpetaDatos, "avisos.jsonl");
         _logger = logger;
+        // Fichero de solo añadir: si el proceso murió a mitad de una línea, se recorta al abrir.
+        AnexoJsonl.RecortarUltimaLineaCortada(_ruta, logger, "avisos.jsonl");
     }
 
     public async Task RegistrarAsync(Aviso aviso, CancellationToken ct)
     {
-        var linea = JsonSerializer.Serialize(aviso, OpcionesJson.Predeterminadas) + "\n";
+        var linea = JsonSerializer.SerializeToUtf8Bytes(aviso, OpcionesJson.Predeterminadas);
         await _cerrojo.WaitAsync(ct);
         try
         {
-            await using var fichero = new FileStream(_ruta, FileMode.Append, FileAccess.Write, FileShare.Read);
-            await fichero.WriteAsync(System.Text.Encoding.UTF8.GetBytes(linea), CancellationToken.None);
-            fichero.Flush(flushToDisk: true);
+            await AnexoJsonl.AnadirLineaAsync(_ruta, linea);
         }
         finally
         {
@@ -62,7 +62,7 @@ public sealed class RegistroAvisos : IDisposable
             aviso.Tipo, aviso.DocumentoId, aviso.Motivo, aviso.Categoria, aviso.Confianza);
     }
 
-    /// <summary>Lee los avisos guardados, sin duplicados por Id. Ignora una última línea cortada.</summary>
+    /// <summary>Lee los avisos guardados, sin duplicados por Id.</summary>
     public async Task<IReadOnlyList<Aviso>> LeerAsync(CancellationToken ct)
     {
         if (!File.Exists(_ruta))

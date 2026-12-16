@@ -249,7 +249,7 @@ public sealed class PruebasConsumidor : IDisposable
     {
         try
         {
-            return await new AlmacenEstadoConsumidor(CarpetaEstado, Nombre, 100).CargarAsync(CancellationToken.None);
+            return await AlmacenEstadoConsumidor.LeerOffsetGuardadoAsync(CarpetaEstado, Nombre, CancellationToken.None);
         }
         catch (IOException)
         {
