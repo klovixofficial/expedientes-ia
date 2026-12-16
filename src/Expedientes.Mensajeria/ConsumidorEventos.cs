@@ -23,6 +23,12 @@ public sealed class OpcionesConsumidor
     public int TamanoLote { get; set; } = 50;
 
     public int MaxIdsRecordados { get; set; } = 10_000;
+
+    /// <summary>
+    /// Tiempo máximo que un mensaje puede ocupar la cola, sumando intentos y esperas.
+    /// Debe cubrir de sobra una ejecución normal del manejador (la IA incluida).
+    /// </summary>
+    public TimeSpan PresupuestoPorMensaje { get; set; } = TimeSpan.FromMinutes(3);
 }
 
 /// <summary>
@@ -162,19 +168,30 @@ public sealed class ConsumidorEventos<T> : BackgroundService where T : IEvento
             return;
         }
 
+        // Presupuesto de tiempo por mensaje: suma intentos y esperas. Un mensaje no puede tener
+        // parada la cola más de esto; al agotarse, va a fallidos como cualquier otro fallo.
+        using var presupuesto = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        presupuesto.CancelAfter(_opciones.PresupuestoPorMensaje);
+
         string? motivo = null;
         var intento = 1;
         for (; ; intento++)
         {
             try
             {
-                await _manejador.ManejarAsync(datos, new ContextoEvento(sobre, _tema, entrada.Offset, intento), ct);
+                await _manejador.ManejarAsync(datos, new ContextoEvento(sobre, _tema, entrada.Offset, intento), presupuesto.Token);
                 motivo = null;
                 break;
             }
             catch (OperationCanceledException) when (ct.IsCancellationRequested)
             {
                 throw;
+            }
+            catch (OperationCanceledException) when (presupuesto.IsCancellationRequested)
+            {
+                motivo = PresupuestoAgotado(intento);
+                _logger.LogWarning("{Motivo} en {Tipo}", motivo, sobre.Tipo);
+                break;
             }
             catch (ErrorNoReintentableException ex)
             {
@@ -195,10 +212,13 @@ public sealed class ConsumidorEventos<T> : BackgroundService where T : IEvento
                 var espera = EsperaReintento.Calcular(intento, _opciones.EsperaBase, _opciones.EsperaMaxima, _azar.NextDouble());
                 _logger.LogWarning("Intento {Intento} de {MaxIntentos} fallido en {Tipo} ({Motivo}); se reintenta en {Espera}",
                     intento, _opciones.MaxIntentos, sobre.Tipo, motivo, espera);
-                await Task.Delay(espera, _reloj, ct);
+                if (!await EsperarDentroDelPresupuestoAsync(espera, presupuesto.Token, ct))
+                {
+                    motivo = $"{PresupuestoAgotado(intento)}; último error: {motivo}";
+                    break;
+                }
             }
         }
-
         if (motivo is not null)
         {
             await DesviarAFallidosAsync(sobre, motivo, intento, ct);
@@ -235,6 +255,23 @@ public sealed class ConsumidorEventos<T> : BackgroundService where T : IEvento
                 _logger.LogError(ex, "No se pudo publicar en {TemaFallidos}; se reintenta en {Espera}", temaFallidos, espera);
                 await Task.Delay(espera, _reloj, ct);
             }
+        }
+    }
+
+    private string PresupuestoAgotado(int intento)
+        => $"Presupuesto de {_opciones.PresupuestoPorMensaje.TotalSeconds:0.#} s agotado en el intento {intento}";
+
+    /// <summary>Espera dentro del presupuesto; falso si el presupuesto se agota antes (la parada sí lanza).</summary>
+    private async Task<bool> EsperarDentroDelPresupuestoAsync(TimeSpan espera, CancellationToken presupuesto, CancellationToken parada)
+    {
+        try
+        {
+            await Task.Delay(espera, _reloj, presupuesto);
+            return true;
+        }
+        catch (OperationCanceledException) when (!parada.IsCancellationRequested)
+        {
+            return false;
         }
     }
 

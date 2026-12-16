@@ -68,6 +68,49 @@ public sealed class PruebasConsumidor : IDisposable
     }
 
     [Fact]
+    public async Task Al_agotar_el_presupuesto_de_tiempo_va_a_fallidos_y_la_cola_sigue()
+    {
+        var lento = PruebasBuzon.NuevoSobre("lento");
+        var siguiente = PruebasBuzon.NuevoSobre("siguiente");
+        await PublicarAsync(lento, siguiente);
+        var manejador = new ManejadorQueNoTermina(lento.Id);
+        var opciones = new OpcionesConsumidor
+        {
+            MaxIntentos = 5,
+            EsperaBase = TimeSpan.FromMilliseconds(5),
+            EsperaMaxima = TimeSpan.FromMilliseconds(20),
+            IntervaloSondeo = TimeSpan.FromMilliseconds(20),
+            PresupuestoPorMensaje = TimeSpan.FromMilliseconds(200),
+        };
+
+        var consumidor = new ConsumidorEventos<DocumentoRecibido>(Tema, Nombre, CarpetaEstado, manejador, _buzon, _buzon,
+            opciones, TimeProvider.System, NullLogger<ConsumidorEventos<DocumentoRecibido>>.Instance);
+        await consumidor.StartAsync(CancellationToken.None);
+        await Esperar.HastaQueAsync(async () => await OffsetGuardadoAsync() == 2, "dejar atrás el mensaje lento");
+        await consumidor.StopAsync(CancellationToken.None);
+
+        var fallido = Assert.Single(_buzon.Eventos(Temas.Fallidos(Tema))).LeerDatos<MensajeFallido>();
+        Assert.Equal(lento.Id, fallido.Original.Id);
+        Assert.Contains("Presupuesto", fallido.Motivo, StringComparison.Ordinal);
+        Assert.Contains(siguiente.Id, manejador.Atendidos);
+    }
+
+    private sealed class ManejadorQueNoTermina(Guid idLento) : IManejadorEvento<DocumentoRecibido>
+    {
+        public System.Collections.Concurrent.ConcurrentBag<Guid> Atendidos { get; } = [];
+
+        public async Task ManejarAsync(DocumentoRecibido evento, ContextoEvento contexto, CancellationToken ct)
+        {
+            if (contexto.Sobre.Id == idLento)
+            {
+                await Task.Delay(Timeout.Infinite, ct);
+            }
+
+            Atendidos.Add(contexto.Sobre.Id);
+        }
+    }
+
+    [Fact]
     public async Task Un_error_no_reintentable_va_a_fallidos_al_primer_intento()
     {
         var manejador = new ManejadorDePrueba<DocumentoRecibido>((_, _) => throw new ErrorNoReintentableException("petición inválida"));
