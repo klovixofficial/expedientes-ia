@@ -44,8 +44,13 @@ public static class ServicioBuzon
         return app;
     }
 
-    private static async Task<IResult> PublicarAsync(string tema, SobreEvento? sobre, RegistroTemas registro, CancellationToken ct)
+    private static async Task<IResult> PublicarAsync(
+        string tema, SobreEvento? sobre, RegistroTemas registro, ILogger<RegistroTemas> logger, CancellationToken ct)
     {
+        // Ámbito de log con la correlación del evento: el buzón también deja rastro del recorrido.
+        using var ambito = sobre is null
+            ? null
+            : logger.BeginScope("CorrelacionId={CorrelacionId} EventoId={EventoId} Tema={Tema}", sobre.CorrelacionId, sobre.Id, tema);
         var errores = new Dictionary<string, string[]>();
         if (!RegistroTemas.EsNombreValido(tema))
         {

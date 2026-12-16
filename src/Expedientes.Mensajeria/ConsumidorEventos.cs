@@ -114,6 +114,8 @@ public sealed class ConsumidorEventos<T> : BackgroundService where T : IEvento
             {
                 // Buzón caído, disco lleno... No se avanza el offset: se reintentará el mismo evento.
                 // No se deja morir el servicio, pero tampoco se calla: queda en el log como aviso.
+                // (Aquí no hay CorrelacionId: el fallo es del lote, no de un documento.)
+                using var ambito = _logger.BeginScope("Consumidor={Consumidor} Tema={Tema} Offset={Offset}", _nombre, _tema, offset);
                 _logger.LogWarning(ex, "Consumidor {Consumidor} no pudo avanzar en {Tema} desde el offset {Offset}; se reintenta",
                     _nombre, _tema, offset);
                 await EsperarSinLanzarAsync(_opciones.IntervaloSondeo, stoppingToken);

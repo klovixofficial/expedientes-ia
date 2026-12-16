@@ -193,6 +193,8 @@ public sealed class RepetidorBandejaSalida<TEstado>(
             {
                 foreach (var pendiente in almacen.Pendientes)
                 {
+                    using var ambito = logger.BeginScope("CorrelacionId={CorrelacionId} EventoId={EventoId}",
+                        pendiente.Sobre.CorrelacionId, pendiente.Sobre.Id);
                     await publicador.PublicarAsync(pendiente.Tema, pendiente.Sobre, stoppingToken);
                     await almacen.MarcarEnviadoAsync(pendiente.Sobre.Id, stoppingToken);
                     logger.LogInformation("Evento {EventoId} ({Tipo}) publicado en {Tema} desde la bandeja de salida",
