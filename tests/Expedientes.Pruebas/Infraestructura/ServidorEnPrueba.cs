@@ -17,6 +17,9 @@ public sealed class ServidorEnPrueba : IAsyncDisposable
         Cliente = new HttpClient { BaseAddress = direccion, Timeout = TimeSpan.FromSeconds(10) };
     }
 
+    /// <summary>Argumento de línea de órdenes que el host lee antes de cargar appsettings.json.</summary>
+    public const string ArgumentoSinRecarga = "--hostBuilder:reloadConfigOnChange=false";
+
     public WebApplication App { get; }
 
     public Uri Direccion { get; }
@@ -29,7 +32,9 @@ public sealed class ServidorEnPrueba : IAsyncDisposable
         IReadOnlyDictionary<string, string?>? ajustes = null,
         Action<IServiceCollection>? servicios = null)
     {
-        var app = construir([], builder =>
+        // Sin vigilar ficheros de configuración: en Linux cada vigilante consume instancias de inotify,
+        // y una batería que levanta decenas de servidores puede agotar el límite del sistema.
+        var app = construir([ArgumentoSinRecarga], builder =>
         {
             var configuracion = new Dictionary<string, string?>
             {

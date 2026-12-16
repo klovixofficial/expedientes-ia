@@ -27,4 +27,19 @@
   <ItemGroup>
     <Using Include="Xunit" />
   </ItemGroup>
+
+  <!--
+    Cada servicio trae su appsettings.json y, como las cuatro referencias lo copiarían a la misma ruta,
+    el que quedara dependería del orden de compilación. Las pruebas no lo necesitan (configuran todo
+    en memoria), así que no se copia ninguno: la salida es determinista.
+  -->
+  <Target Name="NoCopiarAppsettingsDeLosServicios" AfterTargets="GetCopyToOutputDirectoryItems">
+    <ItemGroup>
+      <_SourceItemsToCopyToOutputDirectory Remove="@(_SourceItemsToCopyToOutputDirectory)" Condition="$([System.String]::Copy('%(_SourceItemsToCopyToOutputDirectory.TargetPath)').StartsWith('appsettings'))" />
+      <_SourceItemsToCopyToOutputDirectoryAlways Remove="@(_SourceItemsToCopyToOutputDirectoryAlways)" Condition="$([System.String]::Copy('%(_SourceItemsToCopyToOutputDirectoryAlways.TargetPath)').StartsWith('appsettings'))" />
+      <_TransitiveItemsToCopyToOutputDirectory Remove="@(_TransitiveItemsToCopyToOutputDirectory)" Condition="$([System.String]::Copy('%(_TransitiveItemsToCopyToOutputDirectory.TargetPath)').StartsWith('appsettings'))" />
+      <_TransitiveItemsToCopyToOutputDirectoryAlways Remove="@(_TransitiveItemsToCopyToOutputDirectoryAlways)" Condition="$([System.String]::Copy('%(_TransitiveItemsToCopyToOutputDirectoryAlways.TargetPath)').StartsWith('appsettings'))" />
+      <AllItemsFullPathWithTargetPath Remove="@(AllItemsFullPathWithTargetPath)" Condition="$([System.String]::Copy('%(AllItemsFullPathWithTargetPath.TargetPath)').StartsWith('appsettings'))" />
+    </ItemGroup>
+  </Target>
 </Project>

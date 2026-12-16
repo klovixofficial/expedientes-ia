@@ -44,7 +44,8 @@ public sealed class CarpetaTemporal : IDisposable
 /// <summary>Esperas con plazo y sondeo: nunca una pausa fija «por si acaso».</summary>
 public static class Esperar
 {
-    public static readonly TimeSpan PlazoPorDefecto = TimeSpan.FromSeconds(15);
+    /// <summary>Holgado a propósito: en un runner de CI lento, mejor esperar de más que fallar por nada.</summary>
+    public static readonly TimeSpan PlazoPorDefecto = TimeSpan.FromSeconds(30);
 
     public static async Task HastaQueAsync(Func<Task<bool>> condicion, string descripcion, TimeSpan? plazo = null)
     {
