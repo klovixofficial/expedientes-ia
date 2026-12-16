@@ -5,7 +5,8 @@
 .DESCRIPTION
     Requiere los servicios en marcha (.\ejecutar.ps1). Uno es claro (factura), otro también
     (reclamación de la Seguridad Social) y el tercero es ambiguo, así que debe acabar en
-    revisión humana y generar un aviso.
+    revisión humana y generar un aviso. Muestra también el cliente y la fecha límite que
+    obtuvieron las herramientas, y qué herramientas se usaron.
 #>
 [CmdletBinding()]
 param(
@@ -61,7 +62,9 @@ $estados | ForEach-Object {
         Categoria = $_.categoria
         Confianza = $_.confianza
         Importe   = if ($_.campos) { $_.campos.importe } else { $null }
-        Organismo = if ($_.campos) { $_.campos.organismo } else { $null }
+        Cliente   = if ($_.cliente) { $_.cliente.codigo } else { $null }
+        Limite    = $_.fechaLimite
+        Herramientas = if ($_.traza) { (@($_.traza) | ForEach-Object { $_.herramienta }) -join ', ' } else { $null }
     }
 } | Format-Table -AutoSize | Out-String -Width 200 | Write-Host
 
